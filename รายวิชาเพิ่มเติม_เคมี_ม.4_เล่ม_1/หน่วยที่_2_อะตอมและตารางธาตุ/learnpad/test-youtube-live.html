@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test YouTube Live URL Support</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        .test-case {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .test-case h3 {
+            margin-top: 0;
+        }
+        .result {
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 3px;
+        }
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .fail {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+        .info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+        }
+        code {
+            background-color: #f4f4f4;
+            padding: 2px 5px;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🧪 YouTube Live URL Support Test</h1>
+    <p>Testing YouTube Live URL format: <code>/live/VIDEO_ID</code></p>
+    
+    <div id="test-results"></div>
+
+    <script>
+        // Copy the regex patterns from video-utils.js
+        const convertToEmbedUrl = (url) => {
+            // YouTube patterns
+            const youtubeRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|live)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/;
+            const youtubeMatch = url.match(youtubeRegex);
+            if (youtubeMatch && youtubeMatch[1]) {
+                return `https://www.youtube.com/embed/${youtubeMatch[1]}?modestbranding=1&rel=0&border=0`;
+            }
+            
+            // Vimeo patterns
+            const vimeoRegex = /vimeo\.com\/(?:video\/)?(\d+)/;
+            const vimeoMatch = url.match(vimeoRegex);
+            if (vimeoMatch && vimeoMatch[1]) {
+                return `https://player.vimeo.com/video/${vimeoMatch[1]}`;
+            }
+            
+            return url;
+        };
+
+        const validateVideoUrl = (url) => {
+            if (!url) return false;
+            
+            // YouTube patterns (including /live/ for YouTube Live streams)
+            const youtubeRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|live)\/|.*[?&]v=)|youtu\.be\/)/;
+            if (youtubeRegex.test(url)) return true;
+            
+            // Vimeo patterns
+            const vimeoRegex = /vimeo\.com\/(?:video\/)?\d+/;
+            if (vimeoRegex.test(url)) return true;
+            
+            return false;
+        };
+
+        // Test cases
+        const testCases = [
+            {
+                name: 'YouTube Live URL (reported bug)',
+                url: 'https://www.youtube.com/live/veWjJ32DXTA',
+                expectedValid: true,
+                expectedEmbed: 'https://www.youtube.com/embed/veWjJ32DXTA?modestbranding=1&rel=0&border=0'
+            },
+            {
+                name: 'YouTube Watch URL',
+                url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                expectedValid: true,
+                expectedEmbed: 'https://www.youtube.com/embed/dQw4w9WgXcQ?modestbranding=1&rel=0&border=0'
+            },
+            {
+                name: 'YouTube Short URL',
+                url: 'https://youtu.be/dQw4w9WgXcQ',
+                expectedValid: true,
+                expectedEmbed: 'https://www.youtube.com/embed/dQw4w9WgXcQ?modestbranding=1&rel=0&border=0'
+            },
+            {
+                name: 'YouTube Embed URL',
+                url: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
+                expectedValid: true,
+                expectedEmbed: 'https://www.youtube.com/embed/dQw4w9WgXcQ?modestbranding=1&rel=0&border=0'
+            },
+            {
+                name: 'Vimeo URL',
+                url: 'https://vimeo.com/123456789',
+                expectedValid: true,
+                expectedEmbed: 'https://player.vimeo.com/video/123456789'
+            },
+            {
+                name: 'Invalid URL (not YouTube/Vimeo)',
+                url: 'https://example.com/video',
+                expectedValid: false,
+                expectedEmbed: 'https://example.com/video'
+            }
+        ];
+
+        // Run tests
+        const resultsDiv = document.getElementById('test-results');
+        let passCount = 0;
+        let failCount = 0;
+
+        testCases.forEach((testCase, index) => {
+            const testDiv = document.createElement('div');
+            testDiv.className = 'test-case';
+
+            const isValid = validateVideoUrl(testCase.url);
+            const embedUrl = convertToEmbedUrl(testCase.url);
+
+            const validationPass = isValid === testCase.expectedValid;
+            const conversionPass = embedUrl === testCase.expectedEmbed;
+            const allPass = validationPass && conversionPass;
+
+            if (allPass) passCount++;
+            else failCount++;
+
+            testDiv.innerHTML = `
+                <h3>Test ${index + 1}: ${testCase.name}</h3>
+                <div class="info">
+                    <strong>Input URL:</strong><br>
+                    <code>${testCase.url}</code>
+                </div>
+                
+                <div class="result ${validationPass ? 'success' : 'fail'}">
+                    <strong>Validation:</strong> ${validationPass ? '✅ PASS' : '❌ FAIL'}<br>
+                    Expected: ${testCase.expectedValid}, Got: ${isValid}
+                </div>
+                
+                <div class="result ${conversionPass ? 'success' : 'fail'}">
+                    <strong>Conversion:</strong> ${conversionPass ? '✅ PASS' : '❌ FAIL'}<br>
+                    Expected: <code>${testCase.expectedEmbed}</code><br>
+                    Got: <code>${embedUrl}</code>
+                </div>
+            `;
+
+            resultsDiv.appendChild(testDiv);
+        });
+
+        // Summary
+        const summaryDiv = document.createElement('div');
+        summaryDiv.className = 'test-case';
+        summaryDiv.innerHTML = `
+            <h2>📊 Test Summary</h2>
+            <div class="result ${failCount === 0 ? 'success' : 'fail'}">
+                <strong>Total Tests:</strong> ${testCases.length}<br>
+                <strong>Passed:</strong> ${passCount}<br>
+                <strong>Failed:</strong> ${failCount}<br>
+                <strong>Status:</strong> ${failCount === 0 ? '✅ ALL TESTS PASSED' : '❌ SOME TESTS FAILED'}
+            </div>
+        `;
+        resultsDiv.appendChild(summaryDiv);
+    </script>
+</body>
+</html>

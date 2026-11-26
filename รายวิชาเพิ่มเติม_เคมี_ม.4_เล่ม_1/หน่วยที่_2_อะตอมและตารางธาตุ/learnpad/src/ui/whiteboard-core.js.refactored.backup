@@ -1,0 +1,1170 @@
+/**
+ * LearnPad Whiteboard Core Module - Main Orchestrator
+ * 
+ * Core lifecycle, state management, modal creation, and coordination
+ * All tool-specific logic is delegated to mixin modules
+ * 
+ * Architecture:
+ * - whiteboard-core.js (THIS FILE) - Main orchestrator, lifecycle, UI creation
+ * - Mixin modules - Tool-specific logic (pen, text, image, etc.)
+ * 
+ * Following copilot-instructions.md:
+ * - Vanilla JavaScript only
+ * - Business logic from reference (aksorn-tool)
+ * - Separation of concerns
+ */
+
+(function(window) {
+    'use strict';
+
+    const C = window.LearnpadConstants;
+    if (!C) {
+        console.error('[LearnPad Whiteboard Core] Constants not loaded!');
+        return;
+    }
+
+    /**
+     * LearnPad Whiteboard Manager - Main Orchestrator
+     * Handles core lifecycle, state management, and UI coordination
+     */
+    class LearnpadWhiteboardManager {
+        constructor(storage) {
+            if (!storage) {
+                throw new Error('[LearnPad Whiteboard Core] Storage required');
+            }
+            
+            this.storage = storage;
+            
+            // ==================== State Management ====================
+            
+            // Language state (Initialize from system, allow switching in whiteboard)
+            this.currentLanguage = window.LearnpadAuth?.getLanguage?.() || 'th'; // Initialize from system language
+            
+            // Active state
+            this.activeBoard = null;
+            this.overlay = null;
+            this.modal = null;
+            this.canvas = null;
+            this.ctx = null;
+            
+            // Drawing state
+            this.isDrawing = false;
+            this.currentTool = 'pen';
+            this.currentColor = '#ED1C24';
+            this.lineWidth = C.WHITEBOARD.DEFAULT_LINE_WIDTH;
+            this.strokeDropdownOpen = false;
+            this.alpha = C.WHITEBOARD.DEFAULT_ALPHA; // 0.0 - 1.0
+            this.lastX = 0;
+            this.lastY = 0;
+            
+            // Floating toolbar state
+            this.toolbarExpanded = true;
+            
+            // Shape drawing state
+            this.shapeStartX = 0;
+            this.shapeStartY = 0;
+            
+            // Text state
+            this.textInput = null;
+            this.textOverlay = null;
+            this.editingTextIndex = null;  // Track which text shape is being edited (to hide it during editing)
+            this.selectedTextIndex = null;  // Track selected text for context menu
+            this.contextMenu = null;  // Context menu overlay
+            this.lastDrawTime = 0;  // Track last draw time to prevent click immediately after drawing
+            
+            // Text dragging state
+            this.isDraggingText = false;
+            this.draggedTextIndex = null;
+            this.dragStartPos = { x: 0, y: 0 };
+            this.dragOffset = { x: 0, y: 0 };
+            this.dragAnimationFrame = null;  // Track animation frame for smooth drag on tablets
+            
+            // Image state
+            this.selectedImageIndex = null;  // Track selected image for context menu
+            this.imageCache = {};  // Cache for loaded images
+            
+            // History - per board, per page (matching WhiteboardStore logic)
+            // Format: { boardId: { pageId: [shapes] } }
+            this.historyWhiteboard = {};
+            
+            // Complaint status tracking
+            this.isPageLocked = false;  // Track if current page is locked due to complaint
+            this.isCheckingComplaint = false;  // Prevent concurrent complaint checks
+            
+            // Modal drag
+            this.isDraggingModal = false;
+            this.modalDragStart = { x: 0, y: 0 };
+            this.modalPosition = { x: 0, y: 0 };
+            
+            // Device
+            this.isTouchDevice = 'ontouchstart' in window;
+            
+            // Preload SVG images for icons
+            this.iconImages = {};
+            this.preloadIcons();
+            
+            // ==================== Mix in ALL Tool Modules ====================
+            // Each mixin provides specific functionality (drawing, text, images, etc.)
+            // This keeps the core orchestrator clean and focused on lifecycle/coordination
+            
+            Object.assign(this, window.LearnpadCanvasUtils);
+            Object.assign(this, window.LearnpadDisclaimerCopyright);
+            Object.assign(this, window.LearnpadDrawingCanvasMixin);
+            Object.assign(this, window.LearnpadPenHighlightMixin);
+            Object.assign(this, window.LearnpadShapeToolsMixin);
+            Object.assign(this, window.LearnpadTextToolMixin);
+            Object.assign(this, window.LearnpadLinkToolMixin);
+            Object.assign(this, window.LearnpadVideoToolMixin);
+            Object.assign(this, window.LearnpadImageToolMixin);
+            Object.assign(this, window.LearnpadColorPickerMixin);
+            Object.assign(this, window.LearnpadStrokeOpacityMixin);
+            Object.assign(this, window.LearnpadToolbarUIMixin);
+            Object.assign(this, window.LearnpadContextMenuMixin);
+            Object.assign(this, window.LearnpadResizeHandlesMixin);
+            Object.assign(this, window.LearnpadSelectionMixin);
+            Object.assign(this, window.LearnpadPageManagerMixin);
+            
+            // Listen for open event
+            window.addEventListener(C.EVENTS.OPEN_WHITEBOARD, (e) => {
+                this.openWhiteboard(e.detail.board);
+            });
+        }
+        
+        // ==================== Icon Preloading ====================
+        
+        /**
+         * Preload SVG icons for rendering
+         */
+        preloadIcons() {
+            const icons = [
+                { key: 'link', path: 'learnpad/images/assets-link-whiteboard.svg' }
+                // Add more icons here as needed (video, image, etc.)
+            ];
+            
+            icons.forEach(({ key, path }) => {
+                const img = new Image();
+                img.src = path;
+                img.onload = () => {
+                    // Icon loaded successfully
+                };
+                img.onerror = () => {
+                    console.error(`[LearnPad Whiteboard Core] Failed to load icon: ${key} from ${path}`);
+                };
+                this.iconImages[key] = img;
+            });
+        }
+
+        // ==================== Language Management ====================
+
+        /**
+         * Get current labels based on selected language
+         * Uses shared getLabels function from labels.js
+         * @returns {object} Labels object for current language
+         */
+        get labels() {
+            return window.LearnpadLabels.getLabels(this.currentLanguage);
+        }
+
+        /**
+         * Generate default file name for export
+         * @returns {string} Default file name with date
+         */
+        generateDefaultFileName() {
+            const now = new Date();
+            const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+            return `LearnPad_${dateStr}`;
+        }
+
+        /**
+         * Switch language and update UI
+         * @param {string} lang - Language code ('th' or 'en')
+         */
+        setLanguage(lang) {
+            if (!window.LearnpadLabels[lang]) {
+                console.error('[LearnPad Whiteboard Core] Invalid language:', lang);
+                return;
+            }
+            
+            // Update local language (whiteboard only - doesn't affect system language)
+            this.currentLanguage = lang;
+            
+            // Note: DO NOT update LearnpadAuth global language
+            // This ensures TOC, Import, and other UI components remain in system language
+            
+            // Update UI if modal is open
+            if (this.modal) {
+                // Re-create header with new language
+                const oldHeader = this.modal.querySelector('.learnpad-wb-header');
+                if (oldHeader) {
+                    const newHeader = this.createHeader();
+                    oldHeader.replaceWith(newHeader);
+                }
+                
+                // Re-create toolbar with new language (tooltips)
+                const oldToolbar = this.modal.querySelector('.learnpad-wb-floating-toolbar-wrapper');
+                if (oldToolbar) {
+                    const newToolbar = this.createFloatingToolbar();
+                    oldToolbar.replaceWith(newToolbar);
+                    
+                    // CRITICAL: Update tool buttons to restore active state after rebuild
+                    requestAnimationFrame(() => {
+                        this.updateToolButtons();
+                    });
+                }
+            }
+        }
+
+        // ==================== Core Lifecycle Methods ====================
+
+        /**
+         * Open whiteboard modal
+         * @param {object} board - Board object from storage
+         * @param {string} disclaimerBoardName - Optional board name from disclaimer
+         */
+        openWhiteboard(board, disclaimerBoardName = null) {
+            console.log('[LearnPad Whiteboard Core] openWhiteboard called, modal exists?', !!this.modal);
+            
+            // If modal is already open, close it first and wait for cleanup
+            if (this.modal) {
+                console.warn('[LearnPad Whiteboard Core] Modal already open, closing first...');
+                this.closeWhiteboard();
+                
+                console.log('[LearnPad Whiteboard Core] After closeWhiteboard, modal is now:', this.modal);
+                
+                // CRITICAL: Use arrow function to preserve 'this' context
+                setTimeout(() => {
+                    try {
+                        console.log('[LearnPad Whiteboard Core] Timeout fired, calling _openWhiteboardAfterClose...');
+                        this._openWhiteboardAfterClose(board, disclaimerBoardName);
+                    } catch (error) {
+                        console.error('[LearnPad Whiteboard Core] Error in _openWhiteboardAfterClose:', error);
+                    }
+                }, 50);
+                return;
+            }
+            
+            console.log('[LearnPad Whiteboard Core] No existing modal, opening directly...');
+            this._openWhiteboardAfterClose(board, disclaimerBoardName);
+        }
+
+        /**
+         * Internal method to open whiteboard after ensuring previous modal is closed
+         * @param {object} board - Board data
+         * @param {string|null} disclaimerBoardName - Optional board name from disclaimer
+         */
+        _openWhiteboardAfterClose(board, disclaimerBoardName = null) {
+            console.log('[LearnPad Whiteboard Core] _openWhiteboardAfterClose called');
+            console.log('[LearnPad Whiteboard Core] Current modal state:', this.modal);
+            
+            // CRITICAL FIX: Always get fresh board reference from storage
+            // The 'board' parameter might be a stale snapshot without latest shapes
+            // This ensures we always work with the most up-to-date data
+            const freshBoard = this.storage.getBoardById(board.boardId);
+            if (!freshBoard) {
+                console.error('[LearnPad Whiteboard Core] Board not found in storage:', board.boardId);
+                return;
+            }
+            
+            console.log('[LearnPad Whiteboard Core] Found fresh board:', freshBoard.boardId);
+            
+            this.activeBoard = freshBoard;
+            
+            // BUSINESS LOGIC: Priority for board name
+            // 1. Use disclaimerBoardName if provided (from disclaimer process)
+            // 2. Fallback to existing whiteboardName
+            if (disclaimerBoardName) {
+                this.activeBoard.disclaimerBoardName = disclaimerBoardName;
+            }
+            
+            // Reset opacity to 100% every time
+            this.alpha = C.WHITEBOARD.DEFAULT_ALPHA;
+            
+            // CRITICAL: Set default tool to pen
+            this.currentTool = 'pen';
+            
+            // CRITICAL: Reset stroke to default every time board opens
+            this.lineWidth = C.WHITEBOARD.DEFAULT_LINE_WIDTH;
+            
+            this.createModal();
+            
+            // CRITICAL: Listen for save success to update badge
+            this.setupSaveSuccessListener();
+            
+            // Note: loadCanvasData() will be called after canvas resize in createModal()
+            // This ensures correct canvas dimensions before rendering shapes
+            
+            // Check complaint status for current page
+            this.checkComplaintStatus();
+            
+            // Update button states after opening
+            requestAnimationFrame(() => {
+                this.updateUndoRedoButtons();
+                this.updateToolButtons(); // Update tool icons to show pen as active
+            });
+        }
+
+        /**
+         * Close whiteboard modal and cleanup
+         */
+        closeWhiteboard() {
+            console.log('[LearnPad Whiteboard Core] closeWhiteboard called, modal exists?', !!this.modal);
+            
+            if (!this.modal) {
+                console.log('[LearnPad Whiteboard Core] No modal to close, returning');
+                return;
+            }
+            
+            console.log('[LearnPad Whiteboard Core] Starting cleanup...');
+            
+            try {
+                // CRITICAL: Cleanup save success listener
+                if (this._saveSuccessHandler) {
+                    window.removeEventListener('learnpad:save:success', this._saveSuccessHandler);
+                    this._saveSuccessHandler = null;
+                }
+                console.log('[LearnPad Whiteboard Core] Cleanup: save listener removed');
+                
+                // CRITICAL: Cleanup text editor if active
+                if (this.textOverlay && typeof this.removeTextInput === 'function') {
+                    this.removeTextInput(false);
+                    console.log('[LearnPad Whiteboard Core] Cleanup: text input removed');
+                }
+                
+                // CRITICAL: Cleanup single-click resize handles if active
+                if (typeof this.hideResizeHandles === 'function') {
+                    this.hideResizeHandles();
+                    console.log('[LearnPad Whiteboard Core] Cleanup: resize handles hidden');
+                }
+                
+                // CRITICAL: Cleanup context menu if active
+                if (typeof this.hideContextMenu === 'function') {
+                    this.hideContextMenu();
+                    console.log('[LearnPad Whiteboard Core] Cleanup: context menu hidden');
+                }
+                
+                // CRITICAL: Cleanup video iframes if active
+                if (typeof this.clearVideoOverlays === 'function') {
+                    this.clearVideoOverlays();
+                    console.log('[LearnPad Whiteboard Core] Cleanup: video overlays cleared');
+                }
+            } catch (error) {
+                console.error('[LearnPad Whiteboard Core] Error during cleanup:', error);
+            }
+            
+            // No need to save - shapes are already in storage via reference
+            // storage.saveToLocalStorage() is called automatically in stopDrawing()
+            
+            // Remove overlay and modal
+            if (this.overlay) {
+                this.overlay.remove();
+                this.overlay = null;
+                console.log('[LearnPad Whiteboard Core] Overlay removed');
+            }
+            if (this.modal) {
+                this.modal.remove();
+                this.modal = null;
+                console.log('[LearnPad Whiteboard Core] Modal removed');
+            }
+            
+            this.canvas = null;
+            this.ctx = null;
+
+            document.body.style.overflow = '';
+
+            this.storage.setInactiveWhiteboard({
+                isActive: false,
+                pageId: '',
+                boardId: ''
+            });
+
+            window.dispatchEvent(new CustomEvent(C.EVENTS.CLOSE_WHITEBOARD, {
+                detail: { board: this.activeBoard }
+            }));
+
+            this.activeBoard = null;
+            this.historyWhiteboard = {};
+            
+            console.log('[LearnPad Whiteboard Core] closeWhiteboard complete, modal is now:', this.modal);
+        }
+
+        // ==================== Modal Creation ====================
+
+        /**
+         * Create main modal container with header, canvas, and toolbar
+         */
+        createModal() {
+            // Overlay
+            const overlay = document.createElement('div');
+            overlay.className = 'learnpad-wb-overlay';
+            overlay.id = 'learnpad-whiteboard-overlay';
+            this.overlay = overlay;
+            
+            // Container
+            const container = document.createElement('div');
+            container.className = 'learnpad-wb-container';
+            this.modal = container;
+            
+            // Fullscreen modal
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            this.modalPosition = { x: 0, y: 0 };
+            
+            Object.assign(container.style, {
+                left: '0',
+                top: '0',
+                width: '100vw',
+                height: '100vh'
+            });
+            
+            // Header
+            const header = this.createHeader();
+            container.appendChild(header);
+            
+            // Canvas area (full height, toolbar will overlay)
+            const canvasArea = this.createCanvasArea();
+            container.appendChild(canvasArea);
+            
+            // Video overlay container (for iframe overlays)
+            const videoOverlay = document.createElement('div');
+            videoOverlay.className = 'learnpad-video-overlay-container';
+            videoOverlay.style.cssText = `
+                position: absolute;
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100%;
+                pointer-events: none;
+                z-index: 10;
+            `;
+            this.videoOverlayContainer = videoOverlay;
+            canvasArea.appendChild(videoOverlay);
+            
+            // Floating Toolbar (overlay on canvas)
+            const toolbar = this.createFloatingToolbar();
+            container.appendChild(toolbar);
+            
+            overlay.appendChild(container);
+            document.body.appendChild(overlay);
+            
+            // Prevent body scroll
+            document.body.style.overflow = 'hidden';
+            
+            // Close on overlay click
+            overlay.addEventListener('click', (e) => {
+                if (e.target === overlay) {
+                    this.closeWhiteboard();
+                }
+            });
+            
+            // Close context menu on Escape key
+            // Add keyboard shortcuts for Undo/Redo
+            document.addEventListener('keydown', (e) => {
+                // Check if whiteboard is open and visible
+                if (!this.modal || !document.body.contains(this.modal)) {
+                    return;
+                }
+                
+                if (e.key === 'Escape') {
+                    this.deselectText();
+                }
+                
+                // Ctrl+Z = Undo, Ctrl+Y = Redo
+                if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+                    e.preventDefault();
+                    if (this.canUndo()) {
+                        this.undo();
+                    }
+                }
+                
+                if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'y') {
+                    e.preventDefault();
+                    if (this.canRedo()) {
+                        this.redo();
+                    }
+                }
+            });
+            
+            // Resize canvas
+            requestAnimationFrame(() => {
+                this.resizeCanvas();
+                // Update UI to show default pen tool as active
+                this.updateToolButtons();
+                this.updateColorPanelVisibility();
+                
+                // Load canvas data after resize is complete
+                // This ensures shapes are rendered with correct canvas dimensions
+                if (this.activeBoard) {
+                    this.loadCanvasData();
+                }
+            });
+            
+            window.addEventListener('resize', () => this.resizeCanvas());
+        }
+
+        // Note: createHeader() is provided by LearnpadPageManagerMixin
+        // It's mixed into this instance via Object.assign in constructor
+
+        /**
+         * Create canvas area container
+         * @returns {HTMLElement} Canvas area element
+         */
+        createCanvasArea() {
+            const area = document.createElement('div');
+            area.className = 'learnpad-wb-canvas-area';
+            
+            this.canvas = document.createElement('canvas');
+            this.canvas.className = 'learnpad-wb-canvas';
+            this.ctx = this.canvas.getContext('2d', { willReadFrequently: true });
+            
+            area.appendChild(this.canvas);
+            
+            this.attachDrawingEvents();
+            
+            return area;
+        }
+
+        /**
+         * Resize canvas to fit container and redraw shapes
+         */
+        resizeCanvas() {
+            if (!this.canvas) return;
+            
+            const area = this.canvas.parentElement;
+            if (!area) return;
+            
+            const rect = area.getBoundingClientRect();
+            
+            // Set canvas size
+            this.canvas.width = rect.width;
+            this.canvas.height = rect.height;
+            
+            // Redraw from shapes array (percentage-based)
+            // This ensures correct positioning and background opacity
+            this.redrawCanvas();
+            
+            // CRITICAL: Render video iframes after canvas redraw
+            this.renderVideoIframe();
+        }
+
+        // ==================== Modal Drag Functionality ====================
+
+        /**
+         * Attach modal drag handlers to header
+         * @param {HTMLElement} header - Header element to make draggable
+         */
+        attachModalDrag(header) {
+            const startEvent = this.isTouchDevice ? 'touchstart' : 'mousedown';
+            const moveEvent = this.isTouchDevice ? 'touchmove' : 'mousemove';
+            const endEvent = this.isTouchDevice ? 'touchend' : 'mouseup';
+            
+            header.addEventListener(startEvent, (e) => {
+                this.isDraggingModal = true;
+                const point = this.getEventPoint(e);
+                this.modalDragStart = {
+                    x: point.x - this.modalPosition.x,
+                    y: point.y - this.modalPosition.y
+                };
+                header.style.cursor = 'grabbing';
+            });
+            
+            document.addEventListener(moveEvent, (e) => {
+                if (!this.isDraggingModal) return;
+                
+                const point = this.getEventPoint(e);
+                this.modalPosition = {
+                    x: point.x - this.modalDragStart.x,
+                    y: point.y - this.modalDragStart.y
+                };
+                
+                // Bounds checking
+                const vw = window.innerWidth;
+                const vh = window.innerHeight;
+                const modalW = this.modal.offsetWidth;
+                const modalH = this.modal.offsetHeight;
+                
+                this.modalPosition.x = Math.max(0, Math.min(this.modalPosition.x, vw - modalW));
+                this.modalPosition.y = Math.max(0, Math.min(this.modalPosition.y, vh - modalH));
+                
+                this.modal.style.left = this.modalPosition.x + 'px';
+                this.modal.style.top = this.modalPosition.y + 'px';
+            });
+            
+            document.addEventListener(endEvent, () => {
+                if (this.isDraggingModal) {
+                    this.isDraggingModal = false;
+                    header.style.cursor = 'grab';
+                }
+            });
+        }
+
+        // ==================== Event Handlers ====================
+
+        /**
+         * Attach ALL drawing events to canvas (mouse, touch, click, dblclick, drag, paste)
+         * CRITICAL: Support BOTH mouse and touch events for iPad/Tablet compatibility
+         */
+        attachDrawingEvents() {
+            // CRITICAL: Support BOTH mouse and touch events for iPad/Tablet compatibility
+            // Don't use isTouchDevice check - devices can have both mouse and touch
+            
+            // Mouse events
+            this.canvas.addEventListener('mousedown', (e) => this.startDrawing(e), { passive: false });
+            this.canvas.addEventListener('mousemove', (e) => this.draw(e), { passive: false });
+            this.canvas.addEventListener('mouseup', () => this.stopDrawing());
+            this.canvas.addEventListener('mouseleave', () => this.stopDrawing());
+            
+            // Touch events (for iPad/Tablet)
+            this.canvas.addEventListener('touchstart', (e) => this.startDrawing(e), { passive: false });
+            this.canvas.addEventListener('touchmove', (e) => this.draw(e), { passive: false });
+            this.canvas.addEventListener('touchend', () => this.stopDrawing());
+            this.canvas.addEventListener('touchcancel', () => this.stopDrawing());
+            
+            // Add mousemove handler for cursor change
+            this.canvas.addEventListener('mousemove', (e) => this.updateCursor(e));
+            
+            // CRITICAL: Add click handler with capture:true to intercept before other handlers
+            // This ensures text selection works even if smart-ppt has its own click handlers
+            this.canvas.addEventListener('click', (e) => {
+                this.handleCanvasClick(e);
+            }, { capture: true });
+            
+            // Add touch tap handler for iPad/Tablet shape selection
+            let lastTapTime = 0;
+            let lastTapPos = null;
+            this.canvas.addEventListener('touchend', (e) => {
+                // Only handle if not drawing (no active touches)
+                if (e.touches.length > 0) return;
+                
+                const now = Date.now();
+                const touch = e.changedTouches[0];
+                const tapPos = this.getCanvasPos(touch);
+                
+                // Check for double-tap (within 300ms and close position)
+                const isDoubleTap = lastTapTime && (now - lastTapTime < 300) &&
+                    lastTapPos && 
+                    Math.abs(tapPos.x - lastTapPos.x) < 20 &&
+                    Math.abs(tapPos.y - lastTapPos.y) < 20;
+                
+                if (isDoubleTap) {
+                    // Double-tap detected - trigger edit
+                    // Use setTimeout to ensure stopDrawing() completes first
+                    setTimeout(() => {
+                        this.handleCanvasDoubleClick(touch);
+                    }, 50);
+                    lastTapTime = 0;
+                    lastTapPos = null;
+                } else {
+                    // Single tap - trigger selection
+                    // CRITICAL: Use setTimeout to ensure stopDrawing() completes first
+                    // This prevents accidental selection when finishing drawing on iPad/Tablet
+                    setTimeout(() => {
+                        this.handleCanvasClick(touch);
+                    }, 50);
+                    lastTapTime = now;
+                    lastTapPos = tapPos;
+                }
+            }, { capture: true });
+            
+            // Add double-click handler for text editing (also with capture)
+            this.canvas.addEventListener('dblclick', (e) => {
+                this.handleCanvasDoubleClick(e);
+            }, { capture: true });
+            
+            // CRITICAL: Add drag-drop support for images
+            this.canvas.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            });
+            
+            this.canvas.addEventListener('drop', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                this.handleImageDrop(e);
+            });
+            
+            // CRITICAL: Add paste support for images
+            window.addEventListener('paste', (e) => {
+                this.handleImagePaste(e);
+            });
+        }
+
+        // ==================== Coordinate Utilities ====================
+
+        /**
+         * Get canvas position from mouse/touch event
+         * @param {Event} e - Mouse or touch event
+         * @returns {object} {x, y} Canvas coordinates in pixels
+         */
+        getCanvasPos(e) {
+            const rect = this.canvas.getBoundingClientRect();
+            const point = this.getEventPoint(e);
+            
+            // CRITICAL FIX: Use clientX/clientY (viewport coords) directly
+            // rect.left/top are also viewport coords, so simple subtraction works
+            // Previous bug: Mixed pageX (includes scroll) with viewport coords
+            return {
+                x: point.x - rect.left,
+                y: point.y - rect.top
+            };
+        }
+
+        /**
+         * Get x,y coordinates from mouse or touch event
+         * @param {Event} e - Mouse or touch event
+         * @returns {object} {x, y} coordinates
+         */
+        getEventPoint(e) {
+            if (e.touches && e.touches.length > 0) {
+                return {
+                    x: e.touches[0].clientX,  // Use clientX (viewport coords)
+                    y: e.touches[0].clientY
+                };
+            }
+            return {
+                x: e.clientX,  // Use clientX only (consistent)
+                y: e.clientY
+            };
+        }
+
+        // ==================== History (Undo/Redo) ====================
+        // Matching WhiteboardStore logic from aksorn-tool
+
+        /**
+         * Get history for specific page
+         * @param {string} boardId - Board ID
+         * @param {string} pageId - Page ID
+         * @returns {Array} Shapes array
+         */
+        getPageHistory(boardId, pageId) {
+            if (!this.historyWhiteboard[boardId]) {
+                return [];
+            }
+            return this.historyWhiteboard[boardId][pageId] || [];
+        }
+
+        /**
+         * Set history for specific page
+         * @param {string} boardId - Board ID
+         * @param {string} pageId - Page ID
+         * @param {Array} shapes - Shapes array
+         */
+        setHistoryWhiteboard(boardId, pageId, shapes) {
+            if (!this.historyWhiteboard[boardId]) {
+                this.historyWhiteboard[boardId] = {};
+            }
+            this.historyWhiteboard[boardId][pageId] = shapes;
+        }
+
+        /**
+         * Undo - Remove last shape from current page and add to history
+         * Matches WhiteboardStore.handleUndo logic
+         */
+        undo() {
+            if (!this.activeBoard) return;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return;
+
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return;
+
+            const shapes = currentPage.shapes;
+            if (shapes.length > 0) {
+                const lastShape = shapes[shapes.length - 1];
+
+                // Deselect any selected shape to hide context menu and handles
+                this.deselectText();
+
+                // Remove last shape
+                const newShapes = shapes.slice(0, -1);
+                currentPage.shapes = newShapes;
+                this.storage.saveToLocalStorage();
+
+                // Add to history for this page
+                const pageHistory = this.getPageHistory(boardId, board.currentPageId);
+                this.setHistoryWhiteboard(boardId, board.currentPageId, [
+                    ...pageHistory,
+                    lastShape
+                ]);
+
+                // Re-render canvas
+                this.redrawCanvas();
+                
+                // Update button states
+                this.updateUndoRedoButtons();
+            }
+        }
+
+        /**
+         * Redo - Restore last shape from history
+         * Matches WhiteboardStore.handleRedo logic
+         */
+        redo() {
+            if (!this.activeBoard) return;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return;
+
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return;
+
+            const pageHistory = this.getPageHistory(boardId, board.currentPageId);
+            if (pageHistory.length > 0) {
+                const shapeToRestore = pageHistory[pageHistory.length - 1];
+
+                // Deselect any selected shape to hide context menu and handles
+                this.deselectText();
+
+                // Add shape back
+                currentPage.shapes.push(shapeToRestore);
+                this.storage.saveToLocalStorage();
+
+                // Remove from history for this page
+                this.setHistoryWhiteboard(
+                    boardId,
+                    board.currentPageId,
+                    pageHistory.slice(0, -1)
+                );
+
+                // Re-render canvas
+                this.redrawCanvas();
+                
+                // Update button states
+                this.updateUndoRedoButtons();
+            }
+        }
+
+        /**
+         * Check if undo is available
+         * Matches WhiteboardStore.canUndo logic
+         * @returns {boolean}
+         */
+        canUndo() {
+            if (!this.activeBoard) return false;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return false;
+            
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return false;
+            
+            // Undo is available only if there is at least one shape
+            return currentPage.shapes.length > 0;
+        }
+
+        /**
+         * Check if redo is available
+         * Matches WhiteboardStore.canRedo logic
+         * @returns {boolean}
+         */
+        canRedo() {
+            if (!this.activeBoard) return false;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return false;
+            
+            const pageHistory = this.getPageHistory(boardId, board.currentPageId);
+            // Redo is available only if there is at least one item in history
+            return pageHistory.length > 0;
+        }
+
+        /**
+         * Update undo/redo button states
+         */
+        updateUndoRedoButtons() {
+            if (!this.modal) return;
+            
+            const undoButtons = this.modal.querySelectorAll('button[data-action="undo"]');
+            const redoButtons = this.modal.querySelectorAll('button[data-action="redo"]');
+            
+            const canUndoNow = this.canUndo();
+            const canRedoNow = this.canRedo();
+            
+            undoButtons.forEach(btn => {
+                btn.disabled = !canUndoNow;
+                btn.style.opacity = canUndoNow ? '1' : '0.5';
+                btn.style.cursor = canUndoNow ? 'pointer' : 'not-allowed';
+            });
+            
+            redoButtons.forEach(btn => {
+                btn.disabled = !canRedoNow;
+                btn.style.opacity = canRedoNow ? '1' : '0.5';
+                btn.style.cursor = canRedoNow ? 'pointer' : 'not-allowed';
+            });
+        }
+
+        /**
+         * Clear all shapes from current page (ONLY for Clear button)
+         * CRITICAL: Also cleanup orphaned images from IndexedDB
+         */
+        async clearCanvas() {
+            if (!this.activeBoard) return;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return;
+            
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return;
+            
+            const prevShapes = currentPage.shapes;
+            
+            // Collect all image IDs before clearing
+            const imageIds = [];
+            if (prevShapes && prevShapes.length > 0) {
+                for (const shape of prevShapes) {
+                    if (shape.tool === 'image' && shape.src && shape.src.startsWith('img_')) {
+                        imageIds.push(shape.src);
+                    }
+                }
+            }
+            
+            // Push all shapes to history in reverse order (matching reference)
+            if (prevShapes && prevShapes.length > 0) {
+                const pageHistory = this.getPageHistory(boardId, board.currentPageId);
+                const newHistory = [...pageHistory];
+                
+                // Add shapes in reverse order
+                for (let i = prevShapes.length - 1; i >= 0; i--) {
+                    newHistory.push(prevShapes[i]);
+                }
+                
+                this.setHistoryWhiteboard(boardId, board.currentPageId, newHistory);
+            }
+            
+            // Clear shapes
+            currentPage.shapes = [];
+            currentPage.lastUsed = Date.now();
+            this.storage.saveToLocalStorage();
+            
+            // Cleanup orphaned images
+            if (imageIds.length > 0) {
+                try {
+                    await this.storage._cleanupOrphanedImages(imageIds);
+                } catch (err) {
+                    console.error('[LearnPad Whiteboard Core] Image cleanup error:', err);
+                }
+            }
+            
+            // CRITICAL: Cleanup UI elements
+            this.deselectText();
+            this.hideResizeHandles();
+            this.hideContextMenu();
+            this.clearVideoOverlays();
+            
+            // Clear canvas visually
+            this.clearCanvasDisplay();
+            
+            // Update button states
+            this.updateUndoRedoButtons();
+        }
+
+        // ==================== Save Methods ====================
+
+        /**
+         * Setup save success listener to update last saved badge
+         */
+        setupSaveSuccessListener() {
+            // Remove existing listener if any
+            if (this._saveSuccessHandler) {
+                window.removeEventListener('learnpad:save:success', this._saveSuccessHandler);
+            }
+            
+            // Create new listener
+            this._saveSuccessHandler = () => {
+                this.updateLastSavedBadge();
+            };
+            
+            window.addEventListener('learnpad:save:success', this._saveSuccessHandler);
+        }
+
+        /**
+         * Update last saved badge in header
+         */
+        updateLastSavedBadge() {
+            if (!this.modal) return;
+            
+            const header = this.modal.querySelector('.learnpad-wb-header');
+            if (!header) return;
+            
+            // Find existing badge
+            const oldBadge = header.querySelector('.learnpad-wb-last-saved-badge');
+            
+            // Create new badge
+            const newBadge = this.createLastSavedBadge();
+            
+            if (newBadge) {
+                if (oldBadge) {
+                    // Replace existing badge
+                    oldBadge.replaceWith(newBadge);
+                } else {
+                    // Insert badge before Add Page button
+                    const rightSide = header.querySelector('.learnpad-wb-header-right');
+                    const addPageBtn = rightSide?.querySelector('.learnpad-wb-header-btn');
+                    if (rightSide && addPageBtn) {
+                        rightSide.insertBefore(newBadge, addPageBtn);
+                    }
+                }
+            } else if (oldBadge) {
+                // Remove badge if no provider
+                oldBadge.remove();
+            }
+        }
+
+        // ==================== Toast Notifications ====================
+
+        /**
+         * Show toast notification
+         * @param {string} message - Message to display
+         * @param {string} type - 'success', 'error', or 'warning'
+         */
+        showToast(message, type = 'success') {
+            // Remove existing toast if any
+            const existingToast = document.querySelector('.learnpad-toast');
+            if (existingToast) {
+                existingToast.remove();
+            }
+            
+            // Icon colors and symbols
+            const iconConfig = {
+                success: { color: '#22C55E', symbol: '✔' },
+                error: { color: '#E63946', symbol: '✕' },
+                warning: { color: '#FFA940', symbol: '⚠' }
+            };
+            const config = iconConfig[type] || iconConfig.success;
+            
+            // Create toast
+            const toast = document.createElement('div');
+            toast.className = 'learnpad-toast';
+            toast.style.cssText = `
+                position: fixed;
+                top: 5%;
+                left: 50%;
+                transform: translateX(-50%);
+                background: white;
+                color: #2E2F38;
+                padding: 12px 20px;
+                max-width: fit-content;
+                border-radius: 8px;
+                font-size: 14px;
+                font-weight: 500;
+                z-index: 2147483647;
+                box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+                animation: learnpad-toast-fadein 0.3s ease-out;
+                display: flex;
+                align-items: center;
+                gap: 12px;
+            `;
+            
+            // Create icon
+            const icon = document.createElement('div');
+            icon.style.cssText = `
+                width: 24px;
+                height: 24px;
+                border-radius: 50%;
+                background: ${config.color};
+                color: white;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 16px;
+                font-weight: bold;
+                flex-shrink: 0;
+            `;
+            icon.textContent = config.symbol;
+            
+            // Create message text
+            const messageText = document.createElement('span');
+            messageText.textContent = message;
+            messageText.style.flex = '1';
+            
+            toast.appendChild(icon);
+            toast.appendChild(messageText);
+            
+            // Add animation styles if not exists
+            if (!document.querySelector('#learnpad-toast-styles')) {
+                const style = document.createElement('style');
+                style.id = 'learnpad-toast-styles';
+                style.textContent = `
+                    @keyframes learnpad-toast-fadein {
+                        from {
+                            opacity: 0;
+                            transform: translateX(-50%) translateY(-10px);
+                        }
+                        to {
+                            opacity: 1;
+                            transform: translateX(-50%) translateY(0);
+                        }
+                    }
+                    @keyframes learnpad-toast-fadeout {
+                        from {
+                            opacity: 1;
+                            transform: translateX(-50%) translateY(0);
+                        }
+                        to {
+                            opacity: 0;
+                            transform: translateX(-50%) translateY(-10px);
+                        }
+                    }
+                `;
+                document.head.appendChild(style);
+            }
+            
+            document.body.appendChild(toast);
+            
+            // Auto remove after 3 seconds
+            setTimeout(() => {
+                toast.style.animation = 'learnpad-toast-fadeout 0.3s ease-out';
+                setTimeout(() => {
+                    toast.remove();
+                }, 300);
+            }, 3000);
+        }
+
+        // ==================== Data Persistence ====================
+
+        /**
+         * Load canvas data from storage and render
+         */
+        loadCanvasData() {
+            if (!this.activeBoard) return;
+            
+            // Canvas data is now stored in storage.whiteboard structure
+            // and rendered via redrawCanvas() which reads from shapes array
+            
+            // Ensure canvas is ready and has proper size before redrawing
+            if (this.canvas && this.ctx) {
+                // Give browser time to layout the canvas properly
+                requestAnimationFrame(() => {
+                    this.redrawCanvas();
+                    // CRITICAL: Render video iframes after canvas redraw
+                    this.renderVideoIframe();
+                });
+            }
+        }
+
+        /**
+         * Save canvas data (DEPRECATED)
+         * Shapes are persisted via storage.saveToLocalStorage() automatically
+         */
+        saveCanvasData() {
+            // DEPRECATED: This method is no longer needed
+            // Shapes are persisted via storage.saveToLocalStorage() which is called:
+            // - After stopDrawing() (when user finishes a stroke)
+            // - After undo/redo operations
+            // Kept for compatibility but does nothing
+        }
+    }
+
+    // ==================== Export ====================
+    
+    // Export class to global scope (for init.js and ui.js to instantiate)
+    window.LearnpadWhiteboardManager = LearnpadWhiteboardManager;
+    
+    console.log('[LearnPad Whiteboard Core] Module loaded successfully');
+
+})(window);

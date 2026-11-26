@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Test LearnPad Button</title>
+    <style>
+        body {
+            padding: 20px;
+            font-family: Arial, sans-serif;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 20px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+        }
+        .buttons-container {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+        }
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        .console-output {
+            background: #f5f5f5;
+            padding: 10px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+    </style>
+    
+    <!-- LearnPad CSS -->
+    <link rel="stylesheet" href="learnpad/learnpad.min.css?DDD6DBE9" />
+</head>
+<body>
+    <h1>Test LearnPad Button Loading</h1>
+    
+    <div class="test-section">
+        <h2>1. Check if LearnPad script is loaded</h2>
+        <div id="script-status" class="status">Checking...</div>
+    </div>
+    
+    <div class="test-section">
+        <h2>2. Check global objects</h2>
+        <div id="globals-status" class="status">Checking...</div>
+        <div id="globals-list" class="console-output"></div>
+    </div>
+    
+    <div class="test-section">
+        <h2>3. Simulate toolbar with Drawing button</h2>
+        <div class="buttons-container">
+            <button title="Drawing" class="drawing-button">Drawing</button>
+        </div>
+        <div id="button-status" class="status">Waiting for script to load...</div>
+    </div>
+    
+    <div class="test-section">
+        <h2>4. Console Output</h2>
+        <div id="console-output" class="console-output"></div>
+    </div>
+    
+    <!-- LearnPad JS -->
+    <script src="learnpad/learnpad.min.js?F28FA73A"></script>
+    
+    <script>
+        // Capture console logs
+        const consoleOutput = document.getElementById('console-output');
+        const originalLog = console.log;
+        const originalError = console.error;
+        const originalWarn = console.warn;
+        
+        function addToConsole(type, ...args) {
+            const msg = args.map(a => typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a)).join(' ');
+            const div = document.createElement('div');
+            div.style.color = type === 'error' ? 'red' : type === 'warn' ? 'orange' : 'black';
+            div.textContent = `[${type.toUpperCase()}] ${msg}`;
+            consoleOutput.appendChild(div);
+            consoleOutput.scrollTop = consoleOutput.scrollHeight;
+        }
+        
+        console.log = function(...args) {
+            addToConsole('log', ...args);
+            originalLog.apply(console, args);
+        };
+        
+        console.error = function(...args) {
+            addToConsole('error', ...args);
+            originalError.apply(console, args);
+        };
+        
+        console.warn = function(...args) {
+            addToConsole('warn', ...args);
+            originalWarn.apply(console, args);
+        };
+        
+        // Wait for script to load
+        setTimeout(() => {
+            // Test 1: Script loaded
+            const scriptStatus = document.getElementById('script-status');
+            if (window.LearnpadConstants) {
+                scriptStatus.textContent = '✅ LearnPad script loaded successfully';
+                scriptStatus.className = 'status success';
+            } else {
+                scriptStatus.textContent = '❌ LearnPad script NOT loaded';
+                scriptStatus.className = 'status error';
+            }
+            
+            // Test 2: Global objects
+            const globalsStatus = document.getElementById('globals-status');
+            const globalsList = document.getElementById('globals-list');
+            
+            const expectedGlobals = [
+                'LearnpadConstants',
+                'LearnpadLabels',
+                'LearnpadAuth',
+                'LearnpadData',
+                'LearnpadStorage',
+                'learnpadStorage',
+                'LearnpadFileIO',
+                'LearnpadBoardManager',
+                'LearnpadUIManager',
+                'LearnpadWhiteboardManager',
+                'LearnpadExportManager',
+                'learnpadExport',
+                'LearnpadImportManager',
+                'learnpadImport',
+                'LearnpadInit',
+                'learnpad'
+            ];
+            
+            const globalResults = expectedGlobals.map(name => ({
+                name,
+                exists: !!window[name],
+                type: typeof window[name]
+            }));
+            
+            const missingCount = globalResults.filter(g => !g.exists).length;
+            
+            if (missingCount === 0) {
+                globalsStatus.textContent = `✅ All ${expectedGlobals.length} global objects found`;
+                globalsStatus.className = 'status success';
+            } else {
+                globalsStatus.textContent = `⚠️ ${missingCount} global objects missing`;
+                globalsStatus.className = 'status error';
+            }
+            
+            globalsList.textContent = globalResults.map(g => 
+                `${g.exists ? '✅' : '❌'} ${g.name}: ${g.exists ? g.type : 'undefined'}`
+            ).join('\n');
+            
+            // Test 3: Button creation
+            const buttonStatus = document.getElementById('button-status');
+            
+            setTimeout(() => {
+                const learnpadButton = document.querySelector('[data-learnpad-button="true"]');
+                
+                if (learnpadButton) {
+                    buttonStatus.textContent = '✅ LearnPad button created successfully!';
+                    buttonStatus.className = 'status success';
+                } else {
+                    buttonStatus.textContent = '❌ LearnPad button NOT created';
+                    buttonStatus.className = 'status error';
+                    
+                    // Check if UIManager exists and initialized
+                    if (window.learnpad && window.learnpad.uiManager) {
+                        buttonStatus.textContent += ' (UIManager exists but button not created)';
+                    } else {
+                        buttonStatus.textContent += ' (UIManager not initialized)';
+                    }
+                }
+            }, 2000); // Wait 2 seconds for button creation
+            
+        }, 1000);
+    </script>
+</body>
+</html>

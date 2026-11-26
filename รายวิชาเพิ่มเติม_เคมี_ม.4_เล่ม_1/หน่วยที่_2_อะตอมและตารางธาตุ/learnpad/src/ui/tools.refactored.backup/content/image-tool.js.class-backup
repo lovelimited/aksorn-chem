@@ -1,0 +1,442 @@
+/**
+ * LearnPad Image Tool Module
+ * Extracted from whiteboard.js
+ * 
+ * Features:
+ * - Image upload from file picker
+ * - Drag-drop image upload
+ * - Paste image from clipboard (Ctrl+V)
+ * - Store image in IndexedDB (NOT localStorage)
+ * - Shape stores imageId reference (NOT base64)
+ * - Calculate and store aspect ratio for consistent rendering
+ * - Size calculation maintains aspect ratio
+ * - Image caching for performance
+ * 
+ * Storage Strategy:
+ * - IndexedDB: Binary image data (Uint8Array)
+ * - localStorage: Only image ID reference in shape.src
+ * - Shape structure: { tool: 'image', src: 'img_123', x, y, width, height, rotation, aspectRatio }
+ */
+
+(function(window) {
+    'use strict';
+
+    /**
+     * Image Tool Handler
+     * Manages image upload, processing, and shape creation
+     */
+    class ImageToolHandler {
+        constructor(whiteboardManager) {
+            this.whiteboardManager = whiteboardManager;
+            this.imageCache = {}; // Cache loaded images {imageId: HTMLImageElement}
+        }
+
+        // ==================== Upload Methods ====================
+
+        /**
+         * Handle image upload from file input
+         * Triggers from file picker button
+         * 
+         * Flow:
+         * 1. Read file as base64
+         * 2. Load image to get dimensions
+         * 3. Save to IndexedDB with unique ID
+         * 4. Create shape with ID reference
+         * 
+         * @param {File} file - Image file from input
+         */
+        async handleImageUpload(file) {
+            if (!this.whiteboardManager.activeBoard || !file) return;
+            
+            const reader = new FileReader();
+            
+            reader.onload = async (e) => {
+                const base64 = e.target.result;
+                
+                // Load image to get dimensions
+                const img = new Image();
+                img.onload = async () => {
+                    // CRITICAL: Save to IndexedDB and use ID reference (not base64 directly)
+                    const imageDB = window.LearnpadData?.imageDB;
+                    if (!imageDB) {
+                        console.error('[LearnPad ImageTool] ImageDB not available');
+                        return;
+                    }
+                    
+                    // Generate unique ID for this image
+                    const imageId = 'img_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                    
+                    try {
+                        // Save base64 to IndexedDB
+                        await imageDB.saveFromBase64(imageId, base64);
+                        
+                        // Create shape with ID reference (not base64)
+                        this.addImageShape(imageId, img.width, img.height, 50, 50);
+                    } catch (error) {
+                        console.error('[LearnPad ImageTool] Failed to save image to IndexedDB:', error);
+                    }
+                };
+                img.onerror = () => {
+                    console.error('[LearnPad ImageTool] Failed to load uploaded image');
+                };
+                img.src = base64;
+            };
+            
+            reader.readAsDataURL(file);
+        }
+
+        /**
+         * Handle image drop from drag-and-drop
+         * Position image at drop location
+         * 
+         * @param {DragEvent} e - Drop event
+         */
+        handleImageDrop(e) {
+            if (!this.whiteboardManager.activeBoard) return;
+            
+            const items = e.dataTransfer.items;
+            if (!items) return;
+            
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                
+                // Check if it's an image
+                if (item.type.indexOf('image') !== -1) {
+                    const file = item.getAsFile();
+                    if (!file) continue;
+                    
+                    // Get drop position on canvas
+                    const canvas = this.whiteboardManager.canvas;
+                    const rect = canvas.getBoundingClientRect();
+                    const canvasX = e.clientX - rect.left;
+                    const canvasY = e.clientY - rect.top;
+                    
+                    // Convert to percentage coordinates
+                    const x = (canvasX / rect.width) * 100;
+                    const y = (canvasY / rect.height) * 100;
+                    
+                    // Read and add image
+                    const reader = new FileReader();
+                    reader.onload = async (ev) => {
+                        const base64 = ev.target.result;
+                        
+                        const img = new Image();
+                        img.onload = async () => {
+                            // Save to IndexedDB
+                            const imageDB = window.LearnpadData?.imageDB;
+                            if (!imageDB) {
+                                console.error('[LearnPad ImageTool] ImageDB not available');
+                                return;
+                            }
+                            
+                            const imageId = 'img_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                            
+                            try {
+                                await imageDB.saveFromBase64(imageId, base64);
+                                this.addImageShape(imageId, img.width, img.height, x, y);
+                            } catch (error) {
+                                console.error('[LearnPad ImageTool] Failed to save dropped image:', error);
+                            }
+                        };
+                        img.src = base64;
+                    };
+                    reader.readAsDataURL(file);
+                    
+                    break; // Only handle first image
+                }
+            }
+        }
+
+        /**
+         * Handle image paste from clipboard (Ctrl+V)
+         * Position image at center (50%, 50%)
+         * 
+         * @param {ClipboardEvent} e - Paste event
+         */
+        handleImagePaste(e) {
+            if (!this.whiteboardManager.activeBoard) return;
+            if (this.whiteboardManager.textInput) return; // Don't paste image if editing text
+            
+            const items = e.clipboardData.items;
+            if (!items) return;
+            
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                
+                // Check if it's an image
+                if (item.type.indexOf('image') !== -1) {
+                    e.preventDefault();
+                    
+                    const blob = item.getAsFile();
+                    if (!blob) continue;
+                    
+                    // Read and add image at center
+                    const reader = new FileReader();
+                    reader.onload = async (ev) => {
+                        const base64 = ev.target.result;
+                        
+                        const img = new Image();
+                        img.onload = async () => {
+                            // Save to IndexedDB
+                            const imageDB = window.LearnpadData?.imageDB;
+                            if (!imageDB) {
+                                console.error('[LearnPad ImageTool] ImageDB not available');
+                                return;
+                            }
+                            
+                            const imageId = 'img_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                            
+                            try {
+                                await imageDB.saveFromBase64(imageId, base64);
+                                this.addImageShape(imageId, img.width, img.height, 50, 50);
+                            } catch (error) {
+                                console.error('[LearnPad ImageTool] Failed to save pasted image:', error);
+                            }
+                        };
+                        img.src = base64;
+                    };
+                    reader.readAsDataURL(blob);
+                    
+                    break; // Only handle first image
+                }
+            }
+        }
+
+        // ==================== Shape Creation ====================
+
+        /**
+         * Add image shape to current page
+         * 
+         * CRITICAL Size Calculation:
+         * - Calculate in PIXELS first (maintains aspect ratio)
+         * - Then convert to percentages (for storage)
+         * - Store aspectRatio for consistent rendering across canvas size changes
+         * 
+         * @param {string} src - Image ID (e.g., 'img_1234567890_abc')
+         * @param {number} imgWidth - Original image width (pixels)
+         * @param {number} imgHeight - Original image height (pixels)
+         * @param {number} x - X position (percentage 0-100)
+         * @param {number} y - Y position (percentage 0-100)
+         */
+        addImageShape(src, imgWidth, imgHeight, x, y) {
+            const wm = this.whiteboardManager;
+            if (!wm.activeBoard) return;
+            
+            const boardId = wm.activeBoard.boardId;
+            const board = wm.storage.getBoardById(boardId);
+            if (!board) return;
+            
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return;
+            
+            // Calculate size to fit canvas while maintaining aspect ratio
+            // CRITICAL: Calculate in PIXELS first, then convert to percentages
+            // This ensures aspect ratio is preserved correctly regardless of canvas dimensions
+            const canvasWidth = wm.canvas.width;
+            const canvasHeight = wm.canvas.height;
+            
+            // Maximum size limits (as percentage of canvas dimensions)
+            const MAX_WIDTH_PERCENT = 40;  // Max 40% of canvas width
+            const MAX_HEIGHT_PERCENT = 40; // Max 40% of canvas height
+            
+            // Calculate aspect ratio from original image dimensions
+            const aspect = imgWidth > 0 ? imgHeight / imgWidth : 1;
+            
+            // CRITICAL: Calculate in PIXELS first to maintain aspect ratio
+            const maxWidthPixels = (MAX_WIDTH_PERCENT / 100) * canvasWidth;
+            const maxHeightPixels = (MAX_HEIGHT_PERCENT / 100) * canvasHeight;
+            
+            // Start with max width in pixels, calculate corresponding height
+            let widthPixels = maxWidthPixels;
+            let heightPixels = widthPixels * aspect;
+            
+            // If height exceeds max, recalculate from height constraint
+            if (heightPixels > maxHeightPixels) {
+                heightPixels = maxHeightPixels;
+                widthPixels = heightPixels / aspect;
+            }
+            
+            // Ensure minimum size (5% in pixels)
+            const minWidthPixels = (5 / 100) * canvasWidth;
+            const minHeightPixels = (5 / 100) * canvasHeight;
+            
+            if (widthPixels < minWidthPixels) {
+                widthPixels = minWidthPixels;
+                heightPixels = widthPixels * aspect;
+            }
+            if (heightPixels < minHeightPixels) {
+                heightPixels = minHeightPixels;
+                widthPixels = heightPixels / aspect;
+            }
+            
+            // Convert to percentages for storage
+            const width = (widthPixels / canvasWidth) * 100;
+            const height = (heightPixels / canvasHeight) * 100;
+            
+            // Create image shape
+            // CRITICAL: Store aspect ratio to maintain proportions across different canvas sizes
+            const imageShape = {
+                tool: 'image',
+                src: src,              // Image ID (NOT base64)
+                x: x,                  // Percentage (0-100)
+                y: y,                  // Percentage (0-100)
+                width: width,          // Percentage (0-100)
+                height: height,        // Percentage (0-100)
+                rotation: 0,
+                aspectRatio: aspect    // CRITICAL: Store original aspect ratio
+            };
+            
+            // Add shape to current page
+            currentPage.shapes.push(imageShape);
+            currentPage.lastUsed = Date.now();
+            
+            // Save to storage
+            wm.storage.saveToLocalStorage();
+            
+            // Switch to image tool
+            wm.currentTool = 'image';
+            wm.updateToolButtons();
+            
+            // Redraw canvas
+            wm.redrawCanvas();
+            
+            // Update undo/redo
+            wm.updateUndoRedoButtons();
+        }
+
+        // ==================== Rendering Helpers ====================
+
+        /**
+         * Load image from IndexedDB or URL
+         * Uses cache to avoid repeated loads
+         * 
+         * @param {string} src - Image ID or URL
+         * @returns {Promise<HTMLImageElement>} Loaded image
+         */
+        async loadImage(src) {
+            // Check cache first
+            if (this.imageCache[src] && this.imageCache[src].complete) {
+                return this.imageCache[src];
+            }
+            
+            return new Promise((resolve, reject) => {
+                const img = new Image();
+                
+                img.onload = () => {
+                    this.imageCache[src] = img;
+                    resolve(img);
+                };
+                
+                img.onerror = () => {
+                    reject(new Error(`Failed to load image: ${src}`));
+                };
+                
+                // Check if src is ID (starts with 'img_') or URL/base64
+                const isImageId = typeof src === 'string' && src.startsWith('img_');
+                
+                if (isImageId) {
+                    // Load from IndexedDB
+                    const imageDB = window.LearnpadData?.imageDB;
+                    if (imageDB) {
+                        imageDB.getBlobUrl(src).then(blobUrl => {
+                            if (blobUrl) {
+                                img.src = blobUrl;
+                            } else {
+                                reject(new Error(`Image not found in IndexedDB: ${src}`));
+                            }
+                        }).catch(err => {
+                            reject(err);
+                        });
+                    } else {
+                        reject(new Error('ImageDB not available'));
+                    }
+                } else {
+                    // Direct URL or base64
+                    img.src = src;
+                }
+            });
+        }
+
+        /**
+         * Calculate image display dimensions
+         * Uses aspect ratio to maintain proportions
+         * 
+         * @param {object} shape - Image shape
+         * @param {number} canvasWidth - Canvas width (pixels)
+         * @param {number} canvasHeight - Canvas height (pixels)
+         * @returns {object} {width, height} in pixels
+         */
+        calculateImageDimensions(shape, canvasWidth, canvasHeight) {
+            // Calculate image dimensions (percentage to pixels)
+            // CRITICAL: Recalculate height from width to maintain aspect ratio
+            // This prevents distortion when canvas dimensions change
+            const imgWidth = (shape.width / 100) * canvasWidth;
+            let imgHeight;
+            
+            if (shape.aspectRatio) {
+                // Use stored aspect ratio to recalculate height
+                imgHeight = imgWidth * shape.aspectRatio;
+            } else {
+                // Fallback: use stored height percentage (may distort on canvas size change)
+                imgHeight = (shape.height / 100) * canvasHeight;
+            }
+            
+            return { width: imgWidth, height: imgHeight };
+        }
+
+        /**
+         * Auto-migrate old image shapes without aspectRatio
+         * Called when image loads during rendering
+         * 
+         * @param {object} shape - Image shape
+         * @param {HTMLImageElement} img - Loaded image element
+         */
+        migrateOldImageShape(shape, img) {
+            if (!shape.aspectRatio && img.width > 0 && img.height > 0) {
+                shape.aspectRatio = img.height / img.width;
+                
+                // Save updated shape with aspectRatio
+                if (this.whiteboardManager.activeBoard) {
+                    const board = this.whiteboardManager.storage.getBoardById(
+                        this.whiteboardManager.activeBoard.boardId
+                    );
+                    if (board) {
+                        this.whiteboardManager.storage.saveToLocalStorage();
+                    }
+                }
+            }
+        }
+
+        // ==================== Cache Management ====================
+
+        /**
+         * Clear image cache
+         * Call when closing whiteboard or switching boards
+         */
+        clearCache() {
+            this.imageCache = {};
+        }
+
+        /**
+         * Preload images for current page
+         * Improves rendering performance
+         * 
+         * @param {array} shapes - Array of shapes to preload
+         */
+        async preloadImages(shapes) {
+            const imageShapes = shapes.filter(s => s.tool === 'image' && s.src);
+            
+            for (const shape of imageShapes) {
+                try {
+                    await this.loadImage(shape.src);
+                } catch (error) {
+                    console.error('[LearnPad ImageTool] Failed to preload image:', shape.src, error);
+                }
+            }
+        }
+    }
+
+    // Export to global scope
+    window.LearnpadImageTool = ImageToolHandler;
+
+})(window);

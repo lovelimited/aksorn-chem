@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Disclaimer Mock Server - LearnPad Testing</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        h1 {
+            color: #ED1C24;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            color: #666;
+            margin-bottom: 30px;
+        }
+
+        .section {
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #f9f9f9;
+            border-radius: 6px;
+            border-left: 4px solid #ED1C24;
+        }
+
+        .section h2 {
+            margin-top: 0;
+            font-size: 18px;
+            color: #2E2F38;
+        }
+
+        .code-block {
+            background: #2E2F38;
+            color: #6FCF97;
+            padding: 15px;
+            border-radius: 4px;
+            overflow-x: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+            line-height: 1.6;
+        }
+
+        .status {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: bold;
+            margin-left: 10px;
+        }
+
+        .status-active {
+            background: #6FCF97;
+            color: white;
+        }
+
+        .status-inactive {
+            background: #ccc;
+            color: #666;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: #ED1C24;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #C01119;
+        }
+
+        .btn-secondary {
+            background: #5C5E70;
+            color: white;
+        }
+
+        .btn-secondary:hover {
+            background: #4a4c5c;
+        }
+
+        .btn-success {
+            background: #6FCF97;
+            color: white;
+        }
+
+        .btn-success:hover {
+            background: #4db87a;
+        }
+
+        .info-box {
+            background: #e3f2fd;
+            border-left: 4px solid #1890ff;
+            padding: 15px;
+            border-radius: 4px;
+            margin-top: 15px;
+        }
+
+        .info-box strong {
+            color: #1565c0;
+        }
+
+        .log-container {
+            background: #f5f5f5;
+            padding: 15px;
+            border-radius: 4px;
+            max-height: 300px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            margin-top: 15px;
+        }
+
+        .log-entry {
+            margin-bottom: 8px;
+            padding: 8px;
+            border-radius: 4px;
+        }
+
+        .log-request {
+            background: #fff3cd;
+            border-left: 3px solid #ffc107;
+        }
+
+        .log-response {
+            background: #d4edda;
+            border-left: 3px solid #28a745;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🧪 Disclaimer Mock Server</h1>
+        <p class="subtitle">For testing LearnPad disclaimer system without real API</p>
+
+        <div class="section">
+            <h2>📡 Mock API Server 
+                <span class="status status-active" id="serverStatus">● ACTIVE</span>
+            </h2>
+            
+            <p>This page intercepts fetch requests to disclaimer API and returns mock responses.</p>
+            
+            <div class="code-block">
+Base URL: https://mock-api.example.com<br>
+Endpoint: /api/disclaimer/user-consent<br>
+Method: GET (check) | POST (save)<br>
+Headers: x-api-key: mock-api-key-xyz789
+            </div>
+
+            <div class="button-group">
+                <button class="btn-primary" onclick="setMode('needConsent')">
+                    🔴 Mode: Need Consent (Show Modal)
+                </button>
+                <button class="btn-success" onclick="setMode('hasConsent')">
+                    ✅ Mode: Has Consent (No Modal)
+                </button>
+                <button class="btn-secondary" onclick="clearMockData()">
+                    🗑️ Clear Mock Data
+                </button>
+            </div>
+
+            <div class="info-box">
+                <strong>Current Mode:</strong> <span id="currentMode">Need Consent</span><br>
+                <strong>Mock localStorage:</strong> <span id="localStorageStatus">Empty</span>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>📋 API Request/Response Log</h2>
+            <div class="log-container" id="logContainer">
+                <div class="log-entry">Ready to intercept API calls...</div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>🧪 Testing Steps</h2>
+            <ol>
+                <li>Open <strong>iframe-simulator.html</strong> in another tab</li>
+                <li>Click "📤 Send User Info (With Disclaimer)"</li>
+                <li>In Smart-PPT, click LearnPad button</li>
+                <li>Try to create a board (click on slide)</li>
+                <li>
+                    <strong>Expected:</strong>
+                    <ul>
+                        <li>First time → Disclaimer modal appears</li>
+                        <li>Check box → Submit → Modal closes</li>
+                        <li>Board created successfully</li>
+                        <li>Refresh → No modal (consent saved)</li>
+                    </ul>
+                </li>
+            </ol>
+        </div>
+    </div>
+
+    <script>
+        let mockMode = 'needConsent'; // 'needConsent' or 'hasConsent'
+        const logContainer = document.getElementById('logContainer');
+
+        // Mock disclaimer message data
+        const disclaimerMessage = {
+            th: {
+                title: "ข้อตกลงการใช้งาน",
+                description: "ก่อนที่คุณจะสร้างบอร์ดใหม่ กรุณายอมรับเงื่อนไขการใช้งานและนโยบายลิขสิทธิ์",
+                displayName: "ข้าพเจ้ายอมรับ<b>ข้อตกลงการใช้งาน</b>และ<b>นโยบายลิขสิทธิ์</b>",
+                buttonName: "ยืนยัน"
+            },
+            en: {
+                title: "Terms of Use",
+                description: "Before creating a new board, please accept the terms of use and copyright policy",
+                displayName: "I accept the <b>Terms of Use</b> and <b>Copyright Policy</b>",
+                buttonName: "Confirm"
+            }
+        };
+
+        // Intercept fetch requests
+        const originalFetch = window.fetch;
+        window.fetch = async function(...args) {
+            const [url, options] = args;
+            
+            // Check if this is a disclaimer API call
+            if (url.includes('mock-api.example.com') && url.includes('/api/disclaimer/user-consent')) {
+                const method = options?.method || 'GET';
+                
+                addLog('request', `${method} ${url}`);
+                
+                if (method === 'GET') {
+                    // Check consent
+                    return handleCheckConsent();
+                } else if (method === 'POST') {
+                    // Save consent
+                    return handleSaveConsent(options);
+                }
+            }
+            
+            // For other URLs, use original fetch
+            return originalFetch.apply(this, args);
+        };
+
+        function handleCheckConsent() {
+            addLog('request', '🔍 Checking consent...');
+            
+            let response;
+            if (mockMode === 'hasConsent') {
+                // Return status 0 (user has consent)
+                response = {
+                    HTTP: {
+                        timestamp: new Date().toISOString(),
+                        status: 200,
+                        message: "Success"
+                    },
+                    Result: {
+                        status: 0,
+                        description: "User has valid consent",
+                        descriptionTh: "ผู้ใช้มีความยินยอมที่ถูกต้อง"
+                    },
+                    Data: {
+                        consentId: 'consent-001',
+                        recheckConsentDay: 14
+                    }
+                };
+                addLog('response', '✅ Status 0: User has consent (no modal needed)');
+            } else {
+                // Return status !== 0 (need consent)
+                response = {
+                    HTTP: {
+                        timestamp: new Date().toISOString(),
+                        status: 200,
+                        message: "Success"
+                    },
+                    Result: {
+                        status: 1,
+                        description: "User needs to accept disclaimer",
+                        descriptionTh: "ผู้ใช้ต้องยอมรับข้อตกลง"
+                    },
+                    Data: {
+                        consentId: 'consent-001',
+                        disclaimerMessage: disclaimerMessage,
+                        recheckConsentDay: 14
+                    }
+                };
+                addLog('response', '⚠️ Status 1: Need consent (modal will show)');
+            }
+            
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: () => Promise.resolve(response),
+                text: () => Promise.resolve(JSON.stringify(response))
+            });
+        }
+
+        function handleSaveConsent(options) {
+            addLog('request', '💾 Saving consent...');
+            
+            // Parse body
+            const body = JSON.parse(options.body);
+            addLog('request', `Body: ${JSON.stringify(body, null, 2)}`);
+            
+            // Always return success
+            const response = {
+                HTTP: {
+                    timestamp: new Date().toISOString(),
+                    status: 200,
+                    message: "Success"
+                },
+                Result: {
+                    status: 0,
+                    description: "Consent saved successfully",
+                    descriptionTh: "บันทึกความยินยอมสำเร็จ"
+                },
+                Data: {
+                    consentId: body.consentId,
+                    userId: body.userId,
+                    savedAt: new Date().toISOString()
+                }
+            };
+            
+            addLog('response', '✅ Consent saved successfully');
+            
+            // Update mode to hasConsent after saving
+            mockMode = 'hasConsent';
+            updateStatus();
+            
+            return Promise.resolve({
+                ok: true,
+                status: 200,
+                json: () => Promise.resolve(response),
+                text: () => Promise.resolve(JSON.stringify(response))
+            });
+        }
+
+        function setMode(mode) {
+            mockMode = mode;
+            updateStatus();
+            addLog('response', `🔄 Mode changed to: ${mode}`);
+        }
+
+        function clearMockData() {
+            // Clear disclaimer consent from localStorage
+            localStorage.removeItem('learnpad_disclaimer_consent');
+            mockMode = 'needConsent';
+            updateStatus();
+            addLog('response', '🗑️ Mock data cleared - next board creation will show modal');
+        }
+
+        function updateStatus() {
+            document.getElementById('currentMode').textContent = 
+                mockMode === 'needConsent' ? 'Need Consent (Show Modal)' : 'Has Consent (No Modal)';
+            
+            const consent = localStorage.getItem('learnpad_disclaimer_consent');
+            document.getElementById('localStorageStatus').textContent = 
+                consent ? 'Has consent data' : 'Empty';
+        }
+
+        function addLog(type, text) {
+            const entry = document.createElement('div');
+            entry.className = `log-entry log-${type}`;
+            entry.innerHTML = `<strong>[${new Date().toLocaleTimeString()}]</strong> ${text}`;
+            logContainer.appendChild(entry);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        // Update status on load
+        updateStatus();
+
+        // Log ready
+        addLog('response', '✅ Mock server ready - fetch() intercepted for mock-api.example.com');
+    </script>
+</body>
+</html>

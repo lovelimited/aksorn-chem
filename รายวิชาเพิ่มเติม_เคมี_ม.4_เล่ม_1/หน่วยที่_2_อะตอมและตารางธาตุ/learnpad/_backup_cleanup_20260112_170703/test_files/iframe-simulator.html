@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LearnPad PostMessage Simulator</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+
+        .control-panel {
+            background: #2E2F38;
+            color: white;
+            padding: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+
+        .control-panel h2 {
+            margin: 0 0 16px 0;
+            font-size: 18px;
+        }
+
+        .button-group {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        }
+
+        button {
+            padding: 10px 16px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: #1890ff;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #0d7dd8;
+        }
+
+        .btn-success {
+            background: #6FCF97;
+            color: white;
+        }
+
+        .btn-success:hover {
+            background: #4db87a;
+        }
+
+        .btn-info {
+            background: #0099DB;
+            color: white;
+        }
+
+        .btn-info:hover {
+            background: #0077b3;
+        }
+
+        .btn-warning {
+            background: #F99D34;
+            color: white;
+        }
+
+        .btn-warning:hover {
+            background: #d88120;
+        }
+
+        .log-container {
+            background: #f5f5f5;
+            padding: 12px;
+            border-radius: 4px;
+            max-height: 150px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+        }
+
+        .log-entry {
+            margin-bottom: 4px;
+            padding: 4px;
+            border-radius: 2px;
+        }
+
+        .log-sent {
+            background: #e3f2fd;
+            color: #1565c0;
+        }
+
+        .log-received {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+
+        .log-error {
+            background: #ffebee;
+            color: #c62828;
+        }
+
+        .iframe-container {
+            flex: 1;
+            border: none;
+            position: relative;
+        }
+
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+
+        .section-title {
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 8px;
+            color: #aaa;
+        }
+
+        .clear-btn {
+            background: #5C5E70;
+            color: white;
+            padding: 6px 12px;
+            font-size: 12px;
+        }
+
+        .clear-btn:hover {
+            background: #4a4c5c;
+        }
+    </style>
+</head>
+<body>
+    <div class="control-panel">
+        <h2>🔄 LearnPad PostMessage Simulator</h2>
+        
+        <div class="section-title">1. Initialize User Info</div>
+        <div class="button-group">
+            <button class="btn-primary" onclick="sendUserInfo()">
+                📤 Send User Info (Basic)
+            </button>
+            <button class="btn-primary" onclick="sendUserInfoWithDisclaimer()">
+                📤 Send User Info (With Disclaimer)
+            </button>
+            <button class="btn-info" onclick="sendUserInfoWithGoogleEnabled()">
+                📤 Send User Info (Google Enabled)
+            </button>
+            <button class="btn-info" onclick="sendUserInfoWithOneDriveEnabled()">
+                📤 Send User Info (OneDrive Enabled)
+            </button>
+        </div>
+
+        <div class="section-title">2. OAuth Responses (Simulate Login Success)</div>
+        <div class="button-group">
+            <button class="btn-success" onclick="sendGoogleOAuthResponse()">
+                ✅ Google OAuth Success
+            </button>
+            <button class="btn-success" onclick="sendOneDriveOAuthResponse()">
+                ✅ OneDrive OAuth Success
+            </button>
+        </div>
+
+        <div class="section-title">3. Token Expiration</div>
+        <div class="button-group">
+            <button class="btn-warning" onclick="sendTokenExpired('google')">
+                ⚠️ Google Token Expired
+            </button>
+            <button class="btn-warning" onclick="sendTokenExpired('onedrive')">
+                ⚠️ OneDrive Token Expired
+            </button>
+        </div>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; margin-top: 16px;">
+            <div class="section-title" style="margin: 0;">Message Log</div>
+            <button class="clear-btn" onclick="clearLog()">Clear Log</button>
+        </div>
+        <div class="log-container" id="logContainer"></div>
+    </div>
+
+    <div class="iframe-container">
+        <iframe id="smartppt" src="./index.html"></iframe>
+    </div>
+
+    <script>
+        const iframe = document.getElementById('smartppt');
+        const logContainer = document.getElementById('logContainer');
+
+        // Listen for messages FROM iframe
+        window.addEventListener('message', (event) => {
+            try {
+                const data = typeof event.data === 'object' ? event.data : JSON.parse(event.data);
+                
+                // Log received message
+                addLog('received', `📥 FROM iframe: ${JSON.stringify(data, null, 2)}`);
+
+                // Handle OAuth requests from iframe
+                if (data.type === 'oauth:request') {
+                    addLog('received', `🔐 OAuth Request: ${data.payload?.provider} (${data.action})`);
+                    
+                    // You can auto-respond here or wait for manual button click
+                    // Uncomment below to auto-respond:
+                    // setTimeout(() => {
+                    //     if (data.payload?.provider === 'google') {
+                    //         sendGoogleOAuthResponse();
+                    //     } else if (data.payload?.provider === 'oneDrive') {
+                    //         sendOneDriveOAuthResponse();
+                    //     }
+                    // }, 500);
+                }
+            } catch (err) {
+                addLog('error', `❌ Error parsing message: ${err.message}`);
+            }
+        });
+
+        function sendUserInfo() {
+            const message = {
+                type: 'userInfo',
+                payload: {
+                    userId: 'cc1fdd57-664d-4931-8835-c665cb53e953',
+                    email: 'orawan.c@aksorn.com',
+                    firstName: 'อรวรรณ',
+                    lastName: 'โชติกิจนุสรณ์',
+                    
+                    // LearnPad config (without disclaimer)
+                    learnPad: {
+                        isNetwork: true,
+                        isVisibleDownloadDialog: true,
+                        google: { enabled: false },
+                        microsoft: { enabled: false }
+                    }
+                }
+            };
+            
+            sendMessage(message);
+        }
+
+        function sendUserInfoWithDisclaimer() {
+            const message = {
+                type: 'userInfo',
+                payload: {
+                    userId: 'cc1fdd57-664d-4931-8835-c665cb53e953',
+                    email: 'orawan.c@aksorn.com',
+                    firstName: 'อรวรรณ',
+                    lastName: 'โชติกิจนุสรณ์',
+                    
+                    // Production disclaimer config
+                    disclaimer: {
+                        id: '41dec29f-afff-47f5-bafe-7d4f7b59b925',
+                        bookName: 'หนังสือเรียน ดนตรี-นาฏศิลป์ ม.3',
+                        consentType: 'disclaimer-aeb',
+                        serviceUrl: 'https://oneaccount.aksorn.com',
+                        clientId: '1c37e23c-ac74-4aab-bed8-5ab78ecf954e',
+                        apiKey: 'x0ErJh724oFpAAQYVsCR1i2sB5SalDbgzcXPHXEtptOITdhOUmZFVh29DfeIAgFOzd4y6HtglomhSgQpSQPz7MpDshfUJ55vaUj16pH2vJlDuclcfF9sCmt6pably1st'
+                    },
+                    
+                    // LearnPad config
+                    learnPad: {
+                        isNetwork: true,
+                        isVisibleDownloadDialog: true,
+                        google: {
+                            enabled: true
+                        },
+                        microsoft: {
+                            enabled: true
+                        }
+                    }
+                }
+            };
+            
+            sendMessage(message);
+            addLog('sent', '🔔 Production config sent - Using REAL API: https://oneaccount.aksorn.com');
+        }
+
+        function sendUserInfoWithGoogleEnabled() {
+            const message = {
+                type: 'userInfo',
+                payload: {
+                    userId: 'cc1fdd57-664d-4931-8835-c665cb53e953',
+                    email: 'orawan.c@aksorn.com',
+                    firstName: 'อรวรรณ',
+                    lastName: 'โชติกิจนุสรณ์',
+                    
+                    disclaimer: {
+                        id: '41dec29f-afff-47f5-bafe-7d4f7b59b925',
+                        bookName: 'หนังสือเรียน ดนตรี-นาฏศิลป์ ม.3',
+                        consentType: 'disclaimer-aeb',
+                        serviceUrl: 'https://oneaccount.aksorn.com',
+                        clientId: '1c37e23c-ac74-4aab-bed8-5ab78ecf954e',
+                        apiKey: 'x0ErJh724oFpAAQYVsCR1i2sB5SalDbgzcXPHXEtptOITdhOUmZFVh29DfeIAgFOzd4y6HtglomhSgQpSQPz7MpDshfUJ55vaUj16pH2vJlDuclcfF9sCmt6pably1st'
+                    },
+                    
+                    learnPad: {
+                        isNetwork: true,
+                        isVisibleDownloadDialog: true,
+                        google: { enabled: true },
+                        microsoft: { enabled: false }
+                    }
+                }
+            };
+            
+            sendMessage(message);
+        }
+
+        function sendUserInfoWithOneDriveEnabled() {
+            const message = {
+                type: 'userInfo',
+                payload: {
+                    userId: 'cc1fdd57-664d-4931-8835-c665cb53e953',
+                    email: 'orawan.c@aksorn.com',
+                    firstName: 'อรวรรณ',
+                    lastName: 'โชติกิจนุสรณ์',
+                    
+                    disclaimer: {
+                        id: '41dec29f-afff-47f5-bafe-7d4f7b59b925',
+                        bookName: 'หนังสือเรียน ดนตรี-นาฏศิลป์ ม.3',
+                        consentType: 'disclaimer-aeb',
+                        serviceUrl: 'https://oneaccount.aksorn.com',
+                        clientId: '1c37e23c-ac74-4aab-bed8-5ab78ecf954e',
+                        apiKey: 'x0ErJh724oFpAAQYVsCR1i2sB5SalDbgzcXPHXEtptOITdhOUmZFVh29DfeIAgFOzd4y6HtglomhSgQpSQPz7MpDshfUJ55vaUj16pH2vJlDuclcfF9sCmt6pably1st'
+                    },
+                    
+                    learnPad: {
+                        isNetwork: true,
+                        isVisibleDownloadDialog: true,
+                        google: { enabled: false },
+                        microsoft: { enabled: true }
+                    }
+                }
+            };
+            
+            sendMessage(message);
+        }
+
+        function sendGoogleOAuthResponse() {
+            const message = {
+                type: 'oauth:response',
+                action: 'login',
+                payload: {
+                    provider: 'google',
+                    accessToken: 'mock-google-access-token-' + Date.now(),
+                    expiresAt: Date.now() + (3600 * 1000), // 1 hour from now
+                    scopes: ['drive.file', 'drive.appdata']
+                }
+            };
+            
+            sendMessage(message);
+        }
+
+        function sendOneDriveOAuthResponse() {
+            const message = {
+                type: 'oauth:response',
+                action: 'login',
+                payload: {
+                    provider: 'oneDrive',
+                    accessToken: 'mock-onedrive-access-token-' + Date.now(),
+                    expiresAt: Date.now() + (3600 * 1000), // 1 hour from now
+                    accountId: 'mock-account-id'
+                }
+            };
+            
+            sendMessage(message);
+        }
+
+        function sendTokenExpired(provider) {
+            const message = {
+                type: 'token:expired',
+                payload: {
+                    provider: provider
+                }
+            };
+            
+            sendMessage(message);
+        }
+
+        function sendMessage(message) {
+            try {
+                iframe.contentWindow.postMessage(message, '*');
+                addLog('sent', `📤 TO iframe: ${JSON.stringify(message, null, 2)}`);
+            } catch (err) {
+                addLog('error', `❌ Send error: ${err.message}`);
+            }
+        }
+
+        function addLog(type, text) {
+            const entry = document.createElement('div');
+            entry.className = `log-entry log-${type}`;
+            entry.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+            logContainer.appendChild(entry);
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+
+        function clearLog() {
+            logContainer.innerHTML = '';
+        }
+
+        // Initial log
+        addLog('received', '✅ Simulator ready. Click buttons above to send messages to iframe.');
+    </script>
+</body>
+</html>

@@ -1,0 +1,440 @@
+/**
+ * LearnPad Link Tool Module
+ * 
+ * Handles all link-related functionality:
+ * - Create link shape at center (toolbar button)
+ * - Show link input modal (URL + display name)
+ * - Edit existing link (double-click)
+ * - Open link in new tab (context menu)
+ * - iOS/iPad compatibility (setTimeout focus)
+ * - 2 languages support (Thai/English)
+ * - URL validation
+ * - Placeholder display (gray) vs active link (blue)
+ * 
+ * Extracted from whiteboard.js for better organization
+ */
+
+(function(window) {
+    'use strict';
+
+    /**
+     * Link Tool Manager
+     * Must be mixed into LearnpadWhiteboardManager class
+     */
+    const LinkTool = {
+        
+        // ==================== Link Shape Creation ====================
+        
+        /**
+         * Create link shape at center of canvas and show placeholder
+         * Called when user clicks Link toolbar button
+         * Matches useTextEditing.tsx -> addLinkShape() behavior
+         * 
+         * Flow:
+         * 1. Create shape at center (50%, 50%) with placeholder text
+         * 2. Add to shapes array
+         * 3. Save to localStorage
+         * 4. Redraw canvas
+         * 5. Reset tool to cursor
+         * 6. User double-clicks to open modal
+         */
+        createLinkShape() {
+            if (!this.activeBoard) return;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return;
+            
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return;
+            
+            // Create new link shape at center (50%, 50%) with placeholder text
+            // Matching TextEdit behavior: show placeholder, don't open modal immediately
+            const placeholderText = this.labels?.doubleClickToEdit || 'Double-click to edit';
+            const newShape = {
+                tool: 'link',
+                displayName: placeholderText,  // Placeholder text
+                url: '',  // Empty - indicates this is placeholder
+                x: 50,  // Center (percentage)
+                y: 50,  // Center (percentage)
+                fontSize: 24,  // Default font size (matches text)
+                fill: '#0000FF',  // Blue color (links are blue)
+                keyOfPage: board.currentPageId,
+                local: false,
+                rotation: 0  // Default rotation
+            };
+            
+            // Add shape to array
+            currentPage.shapes.push(newShape);
+            
+            // Clear redo history when adding new shape
+            this.setHistoryWhiteboard(boardId, board.currentPageId, []);
+            
+            // Save to localStorage (CRITICAL)
+            this.storage.saveToLocalStorage();
+            
+            // Redraw canvas to show new link with placeholder
+            this.redrawCanvas();
+            
+            // Update undo/redo buttons
+            this.updateUndoRedoButtons();
+            
+            // Reset tool to cursor after creating link
+            this.currentTool = 'cursor';
+            this.updateToolButtons();
+            
+            // CRITICAL: Clear lastDrawTime to allow immediate click on link
+            this.lastDrawTime = 0;
+        },
+
+        // ==================== Link Modal ====================
+
+        /**
+         * Open modal for editing link details
+         * Called when creating new link or double-clicking existing link
+         * Matches TextEditorOverlay.tsx modal behavior
+         * 
+         * Features:
+         * - Display name input (required)
+         * - URL input (required, validated)
+         * - iOS/iPad compatibility (setTimeout focus)
+         * - 2 languages support
+         * - Save button disabled until both fields valid
+         * - Escape to cancel, Enter to save
+         * - Validation errors shown inline
+         * 
+         * @param {number} shapeIndex - Index of link shape in shapes array
+         */
+        openLinkModal(shapeIndex) {
+            if (!this.activeBoard) return;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return;
+            
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return;
+            
+            const shape = currentPage.shapes[shapeIndex];
+            if (!shape || shape.tool !== 'link') return;
+            
+            // Hide any active resize handles before opening modal
+            this.hideResizeHandles();
+            this.hideContextMenu();
+            
+            // Create modal overlay
+            const modalOverlay = document.createElement('div');
+            modalOverlay.className = 'learnpad-link-modal-overlay';
+            modalOverlay.style.position = 'fixed';
+            modalOverlay.style.top = '0';
+            modalOverlay.style.left = '0';
+            modalOverlay.style.width = '100%';
+            modalOverlay.style.height = '100%';
+            modalOverlay.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+            modalOverlay.style.display = 'flex';
+            modalOverlay.style.alignItems = 'center';
+            modalOverlay.style.justifyContent = 'center';
+            modalOverlay.style.zIndex = '999999';
+            
+            // Create modal container
+            const modalContainer = document.createElement('div');
+            modalContainer.className = 'learnpad-link-modal-container';
+            modalContainer.style.background = 'white';
+            modalContainer.style.borderRadius = '10px';
+            modalContainer.style.padding = '24px';
+            modalContainer.style.minWidth = '400px';
+            modalContainer.style.maxWidth = '500px';
+            modalContainer.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)';
+            
+            // Modal title
+            const title = document.createElement('h3');
+            title.style.margin = '0 0 20px 0';
+            title.style.fontSize = '18px';
+            title.style.fontWeight = '600';
+            title.style.color = '#111827';
+            title.textContent = this.labels.enterLinkDetails;
+            modalContainer.appendChild(title);
+            
+            // Display name field
+            const displayNameLabel = document.createElement('label');
+            displayNameLabel.style.display = 'block';
+            displayNameLabel.style.marginBottom = '16px';
+            displayNameLabel.style.fontSize = '12px';
+            displayNameLabel.style.color = '#111827';
+            displayNameLabel.textContent = this.labels.linkTitle;
+            
+            const displayNameInput = document.createElement('input');
+            displayNameInput.type = 'text';
+            // CRITICAL: Clear placeholder text when opening modal
+            const isPlaceholder = !shape.url && shape.displayName === this.labels.doubleClickToEdit;
+            displayNameInput.value = isPlaceholder ? '' : (shape.displayName || '');
+            displayNameInput.placeholder = this.labels.linkTitlePlaceholder;
+            displayNameInput.style.width = '100%';
+            displayNameInput.style.marginTop = '4px';
+            displayNameInput.style.padding = '8px 10px';
+            displayNameInput.style.borderRadius = '8px';
+            displayNameInput.style.border = '1px solid #d1d5db';
+            displayNameInput.style.outline = 'none';
+            displayNameInput.style.fontSize = '14px';
+            displayNameInput.style.boxSizing = 'border-box';
+            
+            const displayNameError = document.createElement('div');
+            displayNameError.style.color = '#ef4444';
+            displayNameError.style.fontSize = '12px';
+            displayNameError.style.marginTop = '4px';
+            displayNameError.style.display = 'none';
+            
+            displayNameLabel.appendChild(displayNameInput);
+            displayNameLabel.appendChild(displayNameError);
+            modalContainer.appendChild(displayNameLabel);
+            
+            // URL field
+            const urlLabel = document.createElement('label');
+            urlLabel.style.display = 'block';
+            urlLabel.style.marginBottom = '24px';
+            urlLabel.style.fontSize = '12px';
+            urlLabel.style.color = '#111827';
+            urlLabel.textContent = this.labels.linkUrl;
+            
+            const urlInput = document.createElement('input');
+            urlInput.type = 'text';
+            urlInput.value = shape.url || '';
+            urlInput.placeholder = this.labels.linkUrlPlaceholder;
+            urlInput.style.width = '100%';
+            urlInput.style.marginTop = '4px';
+            urlInput.style.padding = '8px 10px';
+            urlInput.style.borderRadius = '8px';
+            urlInput.style.border = '1px solid #d1d5db';
+            urlInput.style.outline = 'none';
+            urlInput.style.fontSize = '14px';
+            urlInput.style.boxSizing = 'border-box';
+            
+            const urlError = document.createElement('div');
+            urlError.style.color = '#ef4444';
+            urlError.style.fontSize = '12px';
+            urlError.style.marginTop = '4px';
+            urlError.style.display = 'none';
+            
+            urlLabel.appendChild(urlInput);
+            urlLabel.appendChild(urlError);
+            modalContainer.appendChild(urlLabel);
+            
+            // Button container
+            const buttonContainer = document.createElement('div');
+            buttonContainer.style.display = 'flex';
+            buttonContainer.style.gap = '12px';
+            buttonContainer.style.justifyContent = 'flex-end';
+            
+            // Cancel button
+            const cancelBtn = document.createElement('button');
+            cancelBtn.textContent = this.labels.cancel;
+            cancelBtn.style.padding = '8px 16px';
+            cancelBtn.style.borderRadius = '8px';
+            cancelBtn.style.border = '1px solid #d1d5db';
+            cancelBtn.style.background = 'white';
+            cancelBtn.style.color = '#374151';
+            cancelBtn.style.fontSize = '14px';
+            cancelBtn.style.cursor = 'pointer';
+            cancelBtn.style.fontWeight = '500';
+            
+            // Save button
+            const saveBtn = document.createElement('button');
+            saveBtn.textContent = this.labels.save;
+            saveBtn.style.padding = '8px 16px';
+            saveBtn.style.borderRadius = '8px';
+            saveBtn.style.border = 'none';
+            saveBtn.style.background = '#ED1C24';
+            saveBtn.style.color = 'white';
+            saveBtn.style.fontSize = '14px';
+            saveBtn.style.cursor = 'pointer';
+            saveBtn.style.fontWeight = '500';
+            saveBtn.disabled = true;  // Initially disabled
+            
+            buttonContainer.appendChild(cancelBtn);
+            buttonContainer.appendChild(saveBtn);
+            modalContainer.appendChild(buttonContainer);
+            
+            // Validation function
+            const validateUrl = (url) => {
+                if (!url || !url.trim()) return false;
+                try {
+                    new URL(url);
+                    return true;
+                } catch (e) {
+                    return false;
+                }
+            };
+            
+            const updateSaveButton = () => {
+                const displayNameValid = displayNameInput.value.trim().length > 0;
+                const urlValid = validateUrl(urlInput.value.trim());
+                
+                if (displayNameValid && urlValid) {
+                    saveBtn.disabled = false;
+                    saveBtn.style.background = '#ED1C24';
+                    saveBtn.style.cursor = 'pointer';
+                } else {
+                    saveBtn.disabled = true;
+                    saveBtn.style.background = '#C7C8D1';
+                    saveBtn.style.cursor = 'not-allowed';
+                }
+            };
+            
+            // Input validation handlers
+            displayNameInput.addEventListener('input', () => {
+                displayNameError.style.display = 'none';
+                displayNameInput.style.border = '1px solid #d1d5db';
+                updateSaveButton();
+            });
+            
+            displayNameInput.addEventListener('blur', () => {
+                if (!displayNameInput.value.trim()) {
+                    displayNameError.textContent = this.labels.errorTitleRequired;
+                    displayNameError.style.display = 'block';
+                    displayNameInput.style.border = '1px solid #ef4444';
+                }
+            });
+            
+            urlInput.addEventListener('input', () => {
+                urlError.style.display = 'none';
+                urlInput.style.border = '1px solid #d1d5db';
+                updateSaveButton();
+            });
+            
+            urlInput.addEventListener('blur', () => {
+                const url = urlInput.value.trim();
+                if (!url) {
+                    urlError.textContent = this.labels.errorUrlRequired;
+                    urlError.style.display = 'block';
+                    urlInput.style.border = '1px solid #ef4444';
+                } else if (!validateUrl(url)) {
+                    urlError.textContent = this.labels.errorUrlInvalid;
+                    urlError.style.display = 'block';
+                    urlInput.style.border = '1px solid #ef4444';
+                }
+            });
+            
+            // Cancel handler
+            cancelBtn.addEventListener('click', () => {
+                // Close modal
+                modalOverlay.remove();
+                
+                // CRITICAL: Restore selection state (as if user just single-clicked)
+                // Show context menu + resize handles + rotation handle
+                this.selectText(shapeIndex);
+            });
+            
+            // Save handler
+            saveBtn.addEventListener('click', () => {
+                const displayName = displayNameInput.value.trim();
+                const url = urlInput.value.trim();
+                
+                // Final validation
+                if (!displayName) {
+                    displayNameError.textContent = this.labels.errorTitleRequired;
+                    displayNameError.style.display = 'block';
+                    displayNameInput.style.border = '1px solid #ef4444';
+                    setTimeout(() => displayNameInput.focus(), 10);
+                    return;
+                }
+                
+                if (!validateUrl(url)) {
+                    urlError.textContent = this.labels.errorUrlInvalid;
+                    urlError.style.display = 'block';
+                    urlInput.style.border = '1px solid #ef4444';
+                    setTimeout(() => urlInput.focus(), 10);
+                    return;
+                }
+                
+                // Update shape
+                shape.displayName = displayName;
+                shape.url = url;
+                
+                // Save and close
+                this.storage.saveToLocalStorage();
+                this.redrawCanvas();
+                modalOverlay.remove();
+            });
+            
+            // Keyboard shortcuts
+            const handleKeyDown = (e) => {
+                if (e.key === 'Escape') {
+                    cancelBtn.click();
+                } else if (e.key === 'Enter' && !saveBtn.disabled) {
+                    saveBtn.click();
+                }
+            };
+            displayNameInput.addEventListener('keydown', handleKeyDown);
+            urlInput.addEventListener('keydown', handleKeyDown);
+            
+            // Assemble modal
+            modalOverlay.appendChild(modalContainer);
+            document.body.appendChild(modalOverlay);
+            
+            // Focus first input (with setTimeout for iOS/iPad compatibility)
+            setTimeout(() => displayNameInput.focus(), 10);
+            
+            // Initial validation
+            updateSaveButton();
+        },
+
+        // ==================== Link Actions ====================
+
+        /**
+         * Open URL in new tab when link is clicked
+         * Called from context menu "Open Link" action
+         * 
+         * @param {number} shapeIndex - Index of link shape
+         */
+        handleLinkClick(shapeIndex) {
+            if (!this.activeBoard) return;
+            
+            const boardId = this.activeBoard.boardId;
+            const board = this.storage.getBoardById(boardId);
+            if (!board) return;
+            
+            const currentPage = board.pages[board.currentPageId];
+            if (!currentPage) return;
+            
+            const shape = currentPage.shapes[shapeIndex];
+            if (!shape || shape.tool !== 'link' || !shape.url) return;
+            
+            // Open URL in new tab
+            window.open(shape.url, '_blank', 'noopener,noreferrer');
+        },
+
+        // ==================== Link Rendering ====================
+        // NOTE: Link rendering is part of renderShape() in whiteboard.js
+        // Kept there to maintain single rendering pipeline
+        // 
+        // Rendering features:
+        // - Displays icon + displayName with underline
+        // - Gray color for placeholder (no URL)
+        // - Blue color for active link (has URL)
+        // - Multi-line support
+        // - Rotation support
+        // - Blue border when selected
+        // - Icon from SVG image or fallback canvas drawing
+
+        // ==================== URL Validation Helpers ====================
+
+        /**
+         * Validate URL format
+         * @param {string} url - URL to validate
+         * @returns {boolean} True if valid URL
+         */
+        validateUrl(url) {
+            if (!url || !url.trim()) return false;
+            try {
+                new URL(url);
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+    };
+
+    // Export to global scope
+    window.LearnpadLinkTool = LinkTool;
+
+})(window);

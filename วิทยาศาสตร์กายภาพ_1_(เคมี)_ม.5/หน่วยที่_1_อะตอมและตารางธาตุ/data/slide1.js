@@ -1,0 +1,5 @@
+(function(){var loadHandler=window['sl_{65866A64-E631-4D47-9CD1-037644C67E56}'];loadHandler&&loadHandler(0, '<div id="spr0_1f98cae5"><div id="spr1_1f98cae5" class="kern slide"><img id="img3_1f98cae5" src="data/img3.png" width="1920px" height="1080px" alt="" style="left:0px;top:0px;"/></div><div id="spr2_1f98cae5" class="kern slide"><div id="spr3_1f98cae5" aria-label="A hexagon with a structure of electrons\
+\
+Description automatically generated" role="group" style="left:770.75px;top:96.741px;"><div id="spr4_1f98cae5"><img id="img0_1f98cae5" src="data/img0.png" width="1149" height="947" alt="" style="left:0.125px;top:0.13px;"/></div></div><div id="spr5_1f98cae5" aria-label="A black screen with white text\
+\
+Description automatically generated" role="group"><div id="spr6_1f98cae5"><img id="img1_1f98cae5" src="data/img1.png" width="1265" height="1080" alt="" style="left:-0.001px;"/></div></div><div id="spr7_1f98cae5" style="left:1766.88px;"><div id="spr8_1f98cae5"><img id="img2_1f98cae5" src="data/img2.png" width="153.12" height="151.2" alt=""/></div></div></div></div>', '{"s":[]}');})();

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Debug Board Render - iPad Issue</title>
+    <style>
+        body {
+            font-family: monospace;
+            padding: 20px;
+            background: #1e1e1e;
+            color: #d4d4d4;
+        }
+        h1 { color: #4ec9b0; }
+        h2 { color: #dcdcaa; margin-top: 30px; }
+        .question { 
+            background: #264f78; 
+            padding: 15px; 
+            margin: 10px 0;
+            border-left: 4px solid #569cd6;
+        }
+        .answer {
+            margin: 5px 0 5px 20px;
+            padding: 5px;
+            background: #333;
+        }
+        code {
+            color: #ce9178;
+            background: #2d2d2d;
+            padding: 2px 6px;
+            border-radius: 3px;
+        }
+        .important {
+            color: #f48771;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔍 Debug: iPad Board Icon Not Showing</h1>
+    
+    <h2>📋 ขั้นตอนการตรวจสอบ</h2>
+    
+    <div class="question">
+        <strong>1. เปิด Safari/Chrome Developer Tools บน iPad</strong>
+        <div class="answer">
+            Safari iPad: Settings → Safari → Advanced → Web Inspector (ON)<br>
+            Chrome iPad: More → Developer Tools<br>
+            หรือใช้ Mac Safari → Develop → iPad Device → index.html
+        </div>
+    </div>
+    
+    <div class="question">
+        <strong>2. ดู Console Tab หลังจาก Refresh หน้า</strong>
+        <div class="answer">
+            กรุณาคัดลอก Console messages ทั้งหมดที่ขึ้นต้นด้วย:<br>
+            <code>[LearnPad Board]</code><br>
+            <code>[LearnPad Init]</code><br>
+            <code>[LearnPad UI]</code>
+        </div>
+    </div>
+    
+    <div class="question">
+        <strong>3. หา Messages สำคัญเหล่านี้:</strong>
+        <div class="answer">
+            <span class="important">A. setCurrentPage called with:</span> slide1<br>
+            <span class="important">B. Container exists but has zero dimensions:</span> (X x Y)<br>
+            <span class="important">C. Container not ready, scheduling retry X</span><br>
+            <span class="important">D. Failed to render after 3 retries</span><br>
+            <span class="important">E. Container ready after Xms</span>
+        </div>
+    </div>
+    
+    <div class="question">
+        <strong>4. ตรวจสอบ Container Element</strong>
+        <div class="answer">
+            ใน Console พิมพ์:<br>
+            <code>document.querySelector('.presentation-container')</code><br>
+            <code>document.querySelector('.presentation-container').getBoundingClientRect()</code><br>
+            <br>
+            บอกผลลัพธ์ว่า:<br>
+            - Element เป็น <code>null</code> หรือ <code>&lt;div&gt;</code>?<br>
+            - width/height เป็นเท่าไหร่?
+        </div>
+    </div>
+    
+    <div class="question">
+        <strong>5. ตรวจสอบ Boards ใน Storage</strong>
+        <div class="answer">
+            ใน Console พิมพ์:<br>
+            <code>localStorage.getItem('learnpad_smartppt')</code><br>
+            <br>
+            หรือ:<br>
+            <code>window.learnpadStorage.whiteboard</code><br>
+            <br>
+            บอกว่ามี boards กี่อัน?
+        </div>
+    </div>
+    
+    <div class="question">
+        <strong>6. ตรวจสอบ Board Manager</strong>
+        <div class="answer">
+            ใน Console พิมพ์:<br>
+            <code>window.learnpadInit.boardManager.currentPage</code><br>
+            <code>window.learnpadInit.boardManager.boards</code><br>
+            <br>
+            - currentPage เป็น 'slideX' หรือ null?<br>
+            - boards.size เท่าไหร่?
+        </div>
+    </div>
+    
+    <h2>🎯 สิ่งที่ต้องการ</h2>
+    
+    <div class="question">
+        <strong>กรุณาส่งข้อมูลเหล่านี้:</strong>
+        <div class="answer">
+            1. Console logs ทั้งหมด (screenshot หรือ copy text)<br>
+            2. ผลลัพธ์จาก <code>querySelector('.presentation-container')</code><br>
+            3. ผลลัพธ์จาก <code>getBoundingClientRect()</code><br>
+            4. จำนวน boards ใน localStorage<br>
+            5. currentPage และ boards.size
+        </div>
+    </div>
+    
+    <h2>💡 Alternative: Run Debug Script</h2>
+    
+    <div class="question">
+        <strong>คัดลอกโค้ดนี้ไปรันใน Console:</strong>
+        <div class="answer">
+            <pre style="background: #2d2d2d; padding: 15px; overflow-x: auto; color: #d4d4d4;">
+// Debug script for iPad board rendering issue (UPDATED)
+console.log('=== LEARNPAD DEBUG ===');
+
+// 1. Check container
+const container = document.querySelector('.presentation-container');
+console.log('1. Container element:', container);
+if (container) {
+    const rect = container.getBoundingClientRect();
+    console.log('   Dimensions:', rect.width + 'x' + rect.height);
+    console.log('   Position:', 'top=' + rect.top, 'left=' + rect.left);
+} else {
+    console.log('   ❌ Container not found!');
+}
+
+// 2. Check storage (CORRECT KEY)
+console.log('2. Storage:');
+if (window.learnpadStorage) {
+    const storage = window.learnpadStorage;
+    console.log('   Storage instance:', storage);
+    console.log('   Boards count:', storage.whiteboard.length);
+    console.log('   Boards:', storage.whiteboard);
+    
+    // Check storage key
+    const auth = window.LearnpadAuth;
+    const userId = auth?.getUserId?.();
+    const workbookId = auth?.getAssetId?.();
+    console.log('   userId:', userId);
+    console.log('   workbookId:', workbookId);
+    
+    if (userId && workbookId) {
+        const key = `learnpad_smartppt_${userId}_${workbookId}`;
+        console.log('   Storage key:', key);
+        const raw = localStorage.getItem(key);
+        console.log('   Raw data exists:', !!raw);
+    } else {
+        console.log('   ⚠️ No userId/workbookId - using fallback key');
+    }
+} else {
+    console.log('   ❌ Storage not initialized!');
+}
+
+// 3. Check board manager
+if (window.learnpadInit && window.learnpadInit.boardManager) {
+    const bm = window.learnpadInit.boardManager;
+    console.log('3. Board Manager:');
+    console.log('   currentPage:', bm.currentPage);
+    console.log('   boards.size:', bm.boards.size);
+    console.log('   boards Map:', bm.boards);
+    
+    // Check boards for current page
+    if (window.learnpadStorage) {
+        const currentPageBoards = window.learnpadStorage.getBoardsByPage(bm.currentPage);
+        console.log('   Boards for current page:', currentPageBoards.length);
+        console.log('   Board details:', currentPageBoards);
+    }
+} else {
+    console.log('3. ❌ Board Manager not initialized!');
+}
+
+// 4. Try manual render
+if (window.learnpadInit && window.learnpadInit.boardManager) {
+    console.log('4. Attempting manual render...');
+    const result = window.learnpadInit.boardManager.renderAllBoards();
+    console.log('   Render result:', result);
+    
+    // Check if icons appeared in DOM
+    setTimeout(() => {
+        const icons = document.querySelectorAll('[data-board-id]');
+        console.log('   Icons in DOM:', icons.length);
+        if (icons.length > 0) {
+            console.log('   ✅ Icons rendered successfully!');
+            icons.forEach((icon, i) => {
+                const rect = icon.getBoundingClientRect();
+                console.log(`   Icon ${i+1}: visible=${rect.width > 0}, position=(${rect.left}, ${rect.top})`);
+            });
+        } else {
+            console.log('   ❌ No icons in DOM!');
+        }
+    }, 100);
+}
+
+console.log('=== END DEBUG ===');
+            </pre>
+        </div>
+    </div>
+    
+    <h2>📞 ติดต่อ</h2>
+    <p>ส่งข้อมูลข้างต้นมาให้ผมวิเคราะห์ครับ จะได้แก้ไขตรงจุด</p>
+</body>
+</html>
