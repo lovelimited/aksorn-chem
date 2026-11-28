@@ -1,7 +1,6 @@
 {
   "version": 2,
   "cleanUrls": false,
-  "trailingSlash": true,
   "headers": [
     {
       "source": "/(.*)",
@@ -11,19 +10,52 @@
           "value": "*"
         },
         {
+          "key": "Access-Control-Allow-Methods",
+          "value": "GET, HEAD, OPTIONS"
+        },
+        {
+          "key": "Access-Control-Allow-Headers",
+          "value": "Range, Accept-Ranges, Content-Type, Authorization, X-Requested-With"
+        },
+        {
+          "key": "Access-Control-Expose-Headers",
+          "value": "Content-Range, Accept-Ranges, Content-Length"
+        },
+        {
           "key": "Accept-Ranges",
           "value": "bytes"
         }
       ]
     },
     {
-      "source": "/assets/(.*)",
+      "source": "/assets/ebooks/(.*)",
       "headers": [
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        },
+        {
+          "key": "Access-Control-Allow-Methods",
+          "value": "GET, HEAD, OPTIONS"
+        },
+        {
+          "key": "Access-Control-Allow-Headers",
+          "value": "Range, Accept-Ranges, Content-Type, Authorization, X-Requested-With"
+        },
+        {
+          "key": "Access-Control-Expose-Headers",
+          "value": "Content-Range, Accept-Ranges, Content-Length"
+        },
+        {
+          "key": "Accept-Ranges",
+          "value": "bytes"
         }
       ]
     }
-  ]
+  ],
+  "trailingSlash": true
 }
